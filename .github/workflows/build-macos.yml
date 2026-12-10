@@ -46,10 +46,13 @@ jobs:
         run: |
           set +e
           "dist/CRIVO DJ.app/Contents/MacOS/CRIVO DJ" --smoke-test > smoke-test.log 2>&1
-          code=$?
+          app_code=$?
+          "dist/CRIVO DJ.app/Contents/Resources/spotdl-runtime/crivo-spotdl-helper" --help >> smoke-test.log 2>&1
+          helper_code=$?
           cat smoke-test.log
-          exit $code
-          "dist/CRIVO DJ.app/Contents/Resources/spotdl-runtime/crivo-spotdl-helper" --help >/dev/null
+          if [ $app_code -ne 0 ] || [ $helper_code -ne 0 ]; then
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
