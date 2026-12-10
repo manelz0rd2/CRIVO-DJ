@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogBut
 
 from .download_engine import QueueItem, classify_error, resolve_tracks, download_item, check_cancel
 from .models import Track
+from .track_state import TrackRegistry
 
 
 class Signals(QObject):
@@ -62,6 +63,7 @@ class DownloadPanel(QWidget):
         self.is_busy = False
         self.cancel = threading.Event()
         self.job = None
+        self.registry = TrackRegistry()
         self.setAcceptDrops(True)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 24, 28, 22)
@@ -97,8 +99,8 @@ class DownloadPanel(QWidget):
 
         self.summary = label('Adicione um link para começar. Você também pode arrastá-lo para esta janela.', 'summary')
         layout.addWidget(self.summary)
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(['FAIXA', 'ARTISTA', 'DURAÇÃO', 'FONTE', 'ANDAMENTO'])
+        self.table = QTableWidget(0, 6)
+        self.table.setHorizontalHeaderLabels(['FAIXA', 'ARTISTA', 'DURAÇÃO', 'FONTE', 'ANDAMENTO', 'NO CRIVO'])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
         self.table.setColumnWidth(1, 155); self.table.setColumnWidth(2, 80); self.table.setColumnWidth(3, 110)
@@ -225,7 +227,8 @@ class DownloadPanel(QWidget):
         status = item.message
         if item.state == 'running' and item.progress:
             status = f'{item.progress}% · {status}'
-        values = [item.track.title, item.track.artist or 'Artista não informado', duration(item.track.duration), item.actual_source or item.track.source, status]
+        known = self.registry.state(item.track)['label']
+        values = [item.track.title, item.track.artist or 'Artista não informado', duration(item.track.duration), item.actual_source or item.track.source, status, known]
         for column, value in enumerate(values):
             cell = QTableWidgetItem(value)
             cell.setToolTip(value)
@@ -315,6 +318,9 @@ class DownloadPanel(QWidget):
                 try:
                     files = download_item(item, destination, self.cancel, report, progress, automatic)
                     item.files = files
+                    if files:
+                        item.track.path = files[0]
+                        self.registry.register(item.track, 'Downloaded')
                     emit(('row', row, 'done', f'Salva · {item.actual_source}', 100, '\n'.join(map(str, files))))
                 except Exception as exc:
                     error = classify_error(exc)

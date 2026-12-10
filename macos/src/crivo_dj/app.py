@@ -34,6 +34,7 @@ from .models import Track
 from .organizer import organize_tracks
 from .paths import find_rekordbox_database
 from .rekordbox import audit_database, write_playlist
+from .track_state import TrackRegistry
 
 
 STYLE = """
@@ -123,6 +124,7 @@ class MainWindow(QMainWindow):
         self.pool = QThreadPool.globalInstance()
         self.download_tracks: list[Track] = []
         self.organize_tracks: list[Track] = []
+        self.track_registry = TrackRegistry()
         self.setStatusBar(QStatusBar())
         central = QWidget()
         central_layout = QVBoxLayout(central)
@@ -341,6 +343,10 @@ class MainWindow(QMainWindow):
 
     def _organize_finished(self, result):
         tracks, rekordbox_result = result
+        for track in tracks:
+            self.track_registry.register(track, "Organized")
+            if rekordbox_result:
+                self.track_registry.register(track, "RekordboxExported", playlist=rekordbox_result["playlistName"])
         message = f"{len(tracks)} track(s) organizadas."
         if rekordbox_result:
             message += f"\n\nPlaylist '{rekordbox_result['playlistName']}' confirmada com {rekordbox_result['tracksInPlaylist']} track(s).\nBackup: {rekordbox_result['backup']}"
