@@ -235,7 +235,7 @@ def _target_path(track: Track, destination: Path, url: str) -> Path:
     return destination / f'{name} [{identity}].mp3'
 
 
-def fetch_audio(track: Track, url: str, destination: Path, cancel: threading.Event, report: Callable, progress: Callable, verify_duration: bool = False) -> Path:
+def fetch_audio(track: Track, url: str, destination: Path, cancel: threading.Event, report: Callable, progress: Callable, verify_duration: bool = False, embed_metadata: bool = True, embed_artwork: bool = True) -> Path:
     from yt_dlp import YoutubeDL
     from mutagen import File
     from mutagen.id3 import ID3, TIT2, TPE1, TALB, ID3NoHeaderError
@@ -273,11 +273,21 @@ def fetch_audio(track: Track, url: str, destination: Path, cancel: threading.Eve
                 tags = ID3(path)
             except ID3NoHeaderError:
                 tags = ID3()
-            tags.add(TIT2(encoding=3, text=track.title))
-            if track.artist:
-                tags.add(TPE1(encoding=3, text=track.artist))
-            if track.album:
-                tags.add(TALB(encoding=3, text=track.album))
+            if embed_metadata:
+                tags.add(TIT2(encoding=3, text=track.title))
+                if track.artist: tags.add(TPE1(encoding=3, text=track.artist))
+                if track.album: tags.add(TALB(encoding=3, text=track.album))
+            if embed_artwork and track.artwork_url:
+                try:
+                    from urllib.request import Request, urlopen
+                    from mutagen.id3 import APIC
+                    request = Request(track.artwork_url, headers={"User-Agent": "CRIVO DJ"})
+                    with urlopen(request, timeout=15) as response:
+                        image = response.read(12 * 1024 * 1024)
+                        mime = response.headers.get_content_type() or "image/jpeg"
+                    if image: tags.add(APIC(encoding=3, mime=mime, type=3, desc="Cover", data=image))
+                except Exception:
+                    report("Capa não pôde ser incluída; o áudio foi preservado.")
             tags.save(path)
             check_cancel(cancel)
             # Atomic exclusive publication: never overwrite an existing song.
@@ -300,7 +310,7 @@ def fetch_audio(track: Track, url: str, destination: Path, cancel: threading.Eve
     return retry(download, cancel, report)
 
 
-def download_item(item: QueueItem, destination: Path, cancel: threading.Event, report: Callable, progress: Callable, automatic: bool = True) -> list[Path]:
+def download_item(item: QueueItem, destination: Path, cancel: threading.Event, report: Callable, progress: Callable, automatic: bool = True, embed_metadata: bool = True, embed_artwork: bool = True) -> list[Path]:
     check_cancel(cancel)
     track = item.track
     errors = []
@@ -309,7 +319,7 @@ def download_item(item: QueueItem, destination: Path, cancel: threading.Event, r
         seen.add(url)
         report(f'Baixando do {provider}…')
         try:
-            result = fetch_audio(track, url, destination, cancel, report, progress, verify_duration)
+            result = fetch_audio(track, url, destination, cancel, report, progress, verify_duration, embed_metadata, embed_artwork)
             item.actual_source = provider
             return [result]
         except Exception as exc:

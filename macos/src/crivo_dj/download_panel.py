@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 import threading
 import json
+import inspect
 
 from PySide6.QtCore import QObject, QRunnable, QSettings, Qt, Signal, QUrl
 from PySide6.QtGui import QColor, QDesktopServices
@@ -91,6 +92,9 @@ class DownloadPanel(QWidget):
         self.choose = button('ESCOLHER PASTA', self.choose_folder)
         destination.addWidget(self.folder, 1); destination.addWidget(self.choose)
         inputs.addLayout(destination)
+        settings_row = QHBoxLayout()
+        self.settings_button = button('CONFIGURAÇÕES', self.show_settings)
+        settings_row.addStretch(); settings_row.addWidget(self.settings_button); inputs.addLayout(settings_row)
         self.automatic = QCheckBox('Buscar alternativas automaticamente no YouTube e SoundCloud')
         self.automatic.setChecked(str(self.settings.value('automatic_sources', 'true')).lower() == 'true')
         inputs.addWidget(self.automatic)
@@ -316,7 +320,12 @@ class DownloadPanel(QWidget):
                         last_progress[0] = value
                         emit(('row', row, 'running', 'Baixando e preparando o áudio', value, ''))
                 try:
-                    files = download_item(item, destination, self.cancel, report, progress, automatic)
+                    if len(inspect.signature(download_item).parameters) >= 8:
+                        files = download_item(item, destination, self.cancel, report, progress, automatic,
+                            str(self.settings.value('embed_metadata', 'true')).lower() == 'true',
+                            str(self.settings.value('embed_artwork', 'true')).lower() == 'true')
+                    else:
+                        files = download_item(item, destination, self.cancel, report, progress, automatic)
                     item.files = files
                     if files:
                         item.track.path = files[0]
@@ -347,6 +356,20 @@ class DownloadPanel(QWidget):
         self.cancel.set()
         self.pause.setEnabled(False)
         self.summary.setText('Pausando… Aguardando a operação atual encerrar com segurança.')
+
+    def show_settings(self):
+        dialog = QDialog(self); dialog.setWindowTitle('CONFIGURAÇÕES DE DOWNLOAD')
+        layout = QVBoxLayout(dialog)
+        artwork = QCheckBox('Incluir capa no arquivo'); artwork.setChecked(str(self.settings.value('embed_artwork', 'true')).lower() == 'true')
+        metadata = QCheckBox('Incluir título, artista e álbum'); metadata.setChecked(str(self.settings.value('embed_metadata', 'true')).lower() == 'true')
+        layout.addWidget(artwork); layout.addWidget(metadata)
+        layout.addWidget(label('A qualidade final depende da fonte encontrada. O CRIVO não transforma áudio de baixa qualidade em 320 kbps reais.', 'hint'))
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject); layout.addWidget(buttons)
+        if dialog.exec() == QDialog.Accepted:
+            self.settings.setValue('embed_artwork', 'true' if artwork.isChecked() else 'false')
+            self.settings.setValue('embed_metadata', 'true' if metadata.isChecked() else 'false')
+            self.settings.sync(); self.summary.setText('Configurações de download salvas.')
 
     def review_selected(self):
         item = self.selected()

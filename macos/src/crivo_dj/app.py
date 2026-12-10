@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QPlainTextEdit,
     QStatusBar,
     QTabWidget,
     QTableWidget,
@@ -37,6 +38,12 @@ from .paths import find_rekordbox_database
 from .rekordbox import audit_database, write_playlist
 from .rekordbox_organizer import create_grouped_playlists, load_library
 from .track_state import TrackRegistry
+from .usb_backup import create_plan as create_usb_backup_plan, execute as execute_usb_backup
+from .usb_health import diagnose as diagnose_usb
+from .usb_recovery import analyze as analyze_usb_recovery, recover as recover_usb
+from .equipment import catalog as equipment_catalog, compare as compare_equipment
+from .history import operations as operation_history, undo as undo_operation
+from .organizer import organization_parts
 
 
 STYLE = """
@@ -150,6 +157,7 @@ class MainWindow(QMainWindow):
         self._build_download_page()
         self._build_organize_page()
         self._build_audit_page()
+        self._build_usb_page()
         quit_action = QAction("Sair", self)
         quit_action.triggered.connect(self.close)
         self.menuBar().addMenu("CRIVO DJ").addAction(quit_action)
@@ -223,7 +231,14 @@ class MainWindow(QMainWindow):
         ):
             self.organize_mode.addItem(text, value)
         self.organize_mode.setCurrentIndex(2)
+        from PySide6.QtCore import QSettings
+        saved_mode = QSettings("MANELZ0RD", "CRIVO DJ").value("organizer_profile_mode", "date_genre")
+        saved_index = self.organize_mode.findData(saved_mode)
+        if saved_index >= 0: self.organize_mode.setCurrentIndex(saved_index)
         controls.addWidget(self.organize_mode)
+        preview = self.button("ANÁLISE PRÉVIA"); preview.clicked.connect(self._preview_organization); controls.addWidget(preview)
+        save_profile = self.button("SALVAR PERFIL"); save_profile.clicked.connect(self._save_organizer_profile); controls.addWidget(save_profile)
+        undo = self.button("DESFAZER ÚLTIMA ORGANIZAÇÃO"); undo.clicked.connect(self._undo_last_organization); controls.addWidget(undo)
         page.layout.addLayout(controls)
         self.organize_table = QTableWidget(0, 7)
         self.organize_table.setHorizontalHeaderLabels(["FAIXA", "ARTISTA", "ÁLBUM", "GÊNERO", "ANO", "DADOS FALTANTES", "ARQUIVO"])
@@ -303,6 +318,45 @@ class MainWindow(QMainWindow):
         page.layout.addWidget(self.prepare_set_button, alignment=Qt.AlignRight)
         self.tabs.addTab(page, "AUDITORIA")
 
+    def _build_usb_page(self):
+        page = Page("KIT DE FERRAMENTAS USB", "Diagnóstico, cópia segura, recuperação em outro local e compatibilidade. O dispositivo original nunca é formatado.")
+        source_row = QHBoxLayout(); self.usb_source = QLineEdit(); self.usb_source.setPlaceholderText("Escolha o pendrive ou dispositivo exportado")
+        choose = self.button("ESCOLHER DISPOSITIVO"); choose.clicked.connect(lambda: self._choose_directory(self.usb_source))
+        source_row.addWidget(self.usb_source, 1); source_row.addWidget(choose); page.layout.addLayout(source_row)
+        tools = QTabWidget()
+        diagnostic = QWidget(); dl = QVBoxLayout(diagnostic); self.usb_full_read = QCheckBox("Ler completamente todos os arquivos (somente leitura)"); dl.addWidget(self.usb_full_read)
+        run_diagnostic = self.button("VERIFICAR DISPOSITIVO", True); run_diagnostic.clicked.connect(self._run_usb_diagnostic); dl.addWidget(run_diagnostic, alignment=Qt.AlignLeft)
+        copy = QWidget(); cl = QVBoxLayout(copy); self.usb_copy_destination = QLineEdit(); self.usb_copy_destination.setPlaceholderText("Escolha onde salvar a cópia segura"); cl.addWidget(self.usb_copy_destination)
+        choose_copy = self.button("ESCOLHER ONDE SALVAR"); choose_copy.clicked.connect(lambda: self._choose_directory(self.usb_copy_destination)); cl.addWidget(choose_copy, alignment=Qt.AlignLeft)
+        run_copy = self.button("CRIAR CÓPIA SEGURA", True); run_copy.clicked.connect(self._run_usb_copy); cl.addWidget(run_copy, alignment=Qt.AlignLeft)
+        recovery = QWidget(); rl = QVBoxLayout(recovery); self.usb_recovery_destination = QLineEdit(); self.usb_recovery_destination.setPlaceholderText("Escolha onde criar a cópia recuperada"); rl.addWidget(self.usb_recovery_destination)
+        choose_recovery = self.button("ESCOLHER ONDE SALVAR"); choose_recovery.clicked.connect(lambda: self._choose_directory(self.usb_recovery_destination)); rl.addWidget(choose_recovery, alignment=Qt.AlignLeft)
+        review_recovery = self.button("REVISAR RECUPERAÇÃO", True); review_recovery.clicked.connect(self._run_usb_recovery); rl.addWidget(review_recovery, alignment=Qt.AlignLeft)
+        compatibility = QWidget(); xl = QVBoxLayout(compatibility); self.equipment_combo = QComboBox()
+        for profile in equipment_catalog(): self.equipment_combo.addItem(profile["Name"], profile)
+        xl.addWidget(self.equipment_combo); compare = self.button("VERIFICAR COMPATIBILIDADE", True); compare.clicked.connect(self._run_equipment_compare); xl.addWidget(compare, alignment=Qt.AlignLeft)
+        tools.addTab(diagnostic, "DIAGNÓSTICO"); tools.addTab(copy, "CÓPIA SEGURA"); tools.addTab(recovery, "RECUPERAÇÃO"); tools.addTab(compatibility, "COMPATIBILIDADE")
+        page.layout.addWidget(tools)
+        self.usb_result = QPlainTextEdit(); self.usb_result.setReadOnly(True); page.layout.addWidget(self.usb_result, 1)
+        self.tabs.addTab(page, "KIT DE FERRAMENTAS USB")
+
+    def _run_usb_diagnostic(self):
+        self.run(diagnose_usb, (Path(self.usb_source.text()), self.usb_full_read.isChecked()), lambda value: self.usb_result.setPlainText("\n".join(f"{key}: {value}" for key, value in value.items())), "Verificando sem alterar o dispositivo…")
+
+    def _run_usb_copy(self):
+        def task(): return execute_usb_backup(create_usb_backup_plan(Path(self.usb_source.text()), Path(self.usb_copy_destination.text())))
+        self.run(task, (), lambda path: self.usb_result.setPlainText(f"Cópia criada e validada:\n{path}\n\nO dispositivo original não foi alterado."), "Copiando e verificando cada arquivo…")
+
+    def _run_usb_recovery(self):
+        def task():
+            plan = analyze_usb_recovery(Path(self.usb_source.text()))
+            return plan, recover_usb(plan, Path(self.usb_recovery_destination.text()))
+        self.run(task, (), lambda value: self.usb_result.setPlainText(f"Cópia recuperada criada em:\n{value[1]}\n\nRecuperáveis: {value[0]['recoverable']} · Parciais: {value[0]['partial']} · Não confirmadas: {value[0]['unconfirmed']}"), "Lendo a biblioteca e criando a cópia em outro local…")
+
+    def _run_equipment_compare(self):
+        profile = self.equipment_combo.currentData()
+        self.run(compare_equipment, (Path(self.usb_source.text()), profile, ""), lambda value: self.usb_result.setPlainText(value["overall"] + "\n\n" + "\n".join(f"{item['name']}: {item['level']} — {item['detail']}" for item in value["checks"]) + "\n\n" + value["limitation"]), "Comparando com a documentação do equipamento…")
+
     def _choose_directory(self, target: QLineEdit):
         selected = QFileDialog.getExistingDirectory(self, "Escolher pasta", target.text() or str(Path.home()))
         if selected:
@@ -380,6 +434,24 @@ class MainWindow(QMainWindow):
             year = self.organize_table.item(row, 4).text().strip()
             track.year = int(year) if year.isdigit() else None
         return self.organize_tracks
+
+    def _preview_organization(self):
+        if not self.organize_tracks: self.error("Leia uma pasta com tracks antes da análise prévia."); return
+        mode = self.organize_mode.currentData(); groups = {}
+        for track in self._tracks_from_organize_table():
+            name = " / ".join(organization_parts(track, mode)); groups[name] = groups.get(name, 0) + 1
+        self.info("ANÁLISE PRÉVIA\n\n" + "\n".join(f"{name}: {count} track(s)" for name, count in sorted(groups.items())) + "\n\nNenhuma alteração foi aplicada.")
+
+    def _save_organizer_profile(self):
+        from PySide6.QtCore import QSettings
+        settings = QSettings("MANELZ0RD", "CRIVO DJ"); settings.setValue("organizer_profile_mode", self.organize_mode.currentData()); settings.sync()
+        self.info("Perfil salvo. Caminhos pessoais não foram armazenados.")
+
+    def _undo_last_organization(self):
+        available = [item for item in operation_history() if not item.get("undone")]
+        if not available: self.info("Não há uma organização reversível no histórico."); return
+        results = undo_operation(available[0]); conflicts = sum(item["status"] == "Conflito" for item in results)
+        self.info(f"Desfazer concluído.\n\nItens revisados: {len(results)}\nConflitos preservados: {conflicts}")
 
     def _execute_organize(self):
         if not self.organize_tracks:

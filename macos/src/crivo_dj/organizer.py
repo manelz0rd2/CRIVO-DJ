@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .models import Track
+from .history import file_hash, save_operation
 
 
 def safe_component(value: str, fallback: str) -> str:
@@ -46,6 +47,7 @@ def organization_parts(track: Track, mode: str) -> list[str]:
 def organize_tracks(tracks: list[Track], destination: Path, copy_files: bool = True, mode: str = "genre") -> list[Track]:
     destination.mkdir(parents=True, exist_ok=True)
     results: list[Track] = []
+    history_items = []
     for track in tracks:
         if not track.path or not track.path.is_file():
             raise FileNotFoundError(f"Arquivo não encontrado: {track.path}")
@@ -62,13 +64,16 @@ def organize_tracks(tracks: list[Track], destination: Path, copy_files: bool = T
                     target = alternative
                     break
                 index += 1
-        if target.resolve() != track.path.resolve():
+        source_path = track.path.resolve()
+        if target.resolve() != source_path:
             if copy_files:
                 shutil.copy2(track.path, target)
             else:
                 shutil.move(track.path, target)
+            history_items.append({"source": str(source_path), "destination": str(target.resolve()), "hash": file_hash(target)})
         track.path = target.resolve()
         track.status = "Organizada"
         results.append(track)
+    if history_items: save_operation("Copy" if copy_files else "Move", history_items)
     return results
 
