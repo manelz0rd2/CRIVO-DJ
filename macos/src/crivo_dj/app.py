@@ -10,6 +10,7 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QComboBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -70,6 +71,8 @@ QLabel#summary { color: #34322f; font-weight: 700; }
 QProgressBar { border: 1px solid #8b8881; background: #d2cec6; }
 QProgressBar::chunk { background: #11110f; }
 QCheckBox { spacing: 8px; }
+QComboBox { min-height: 34px; background: #f3f1eb; color: #11110f; border: 1px solid #8b8881; padding: 0 10px; min-width: 210px; }
+QComboBox QAbstractItemView { background: #f3f1eb; color: #11110f; selection-background-color: #34322f; selection-color: #ffffff; }
 QStatusBar { background: #aaa69e; color: #34322f; border-top: 1px solid #77736d; font-size: 10px; }
 QToolTip { background: #11110f; color: #ffffff; border: 1px solid #11110f; padding: 6px; }
 QMessageBox { background: #d2cec6; }
@@ -204,7 +207,20 @@ class MainWindow(QMainWindow):
             page.layout.addLayout(row)
         scan = self.button("LER TRACKS")
         scan.clicked.connect(self._scan_organize)
-        page.layout.addWidget(scan, alignment=Qt.AlignLeft)
+        controls = QHBoxLayout()
+        controls.addWidget(scan)
+        controls.addStretch()
+        controls.addWidget(QLabel("ORGANIZAR POR"))
+        self.organize_mode = QComboBox()
+        for text, value in (
+            ("Data", "date"), ("Gênero", "genre"), ("Data + gênero", "date_genre"),
+            ("BPM disponível no arquivo", "bpm"), ("Gênero + BPM", "genre_bpm"),
+            ("Data + BPM", "date_bpm"), ("Data + gênero + BPM", "date_genre_bpm"),
+        ):
+            self.organize_mode.addItem(text, value)
+        self.organize_mode.setCurrentIndex(2)
+        controls.addWidget(self.organize_mode)
+        page.layout.addLayout(controls)
         self.organize_table = QTableWidget(0, 7)
         self.organize_table.setHorizontalHeaderLabels(["FAIXA", "ARTISTA", "ÁLBUM", "GÊNERO", "ANO", "DADOS FALTANTES", "ARQUIVO"])
         self.organize_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
@@ -310,9 +326,10 @@ class MainWindow(QMainWindow):
         send = self.send_rekordbox.isChecked()
         name = self.playlist_name.text()
         copy_files = self.copy_files.isChecked()
+        organize_mode = self.organize_mode.currentData()
 
         def task():
-            organized = organize_tracks(tracks, destination, copy_files)
+            organized = organize_tracks(tracks, destination, copy_files, organize_mode)
             result = None
             if send:
                 if database is None:
