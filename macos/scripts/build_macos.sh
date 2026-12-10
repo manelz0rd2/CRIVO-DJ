@@ -42,6 +42,7 @@ fi
   --collect-all ytmusicapi \
   --collect-all yt_dlp \
   --collect-all imageio_ffmpeg \
+  --collect-data crivo_dj \
   "$ROOT/spotdl_helper.py"
 
 "$PYTHON" -m PyInstaller \
@@ -70,11 +71,20 @@ from pathlib import Path
 
 path = Path(sys.argv[1])
 info = plistlib.loads(path.read_bytes())
-info.update(CFBundleShortVersionString="0.2.0", CFBundleVersion="2", LSMinimumSystemVersion="14.0")
+info.update(CFBundleShortVersionString="0.11.0-beta.2", CFBundleVersion="11", LSMinimumSystemVersion="14.0")
 path.write_bytes(plistlib.dumps(info))
 PYPLIST
 codesign --force --deep --sign - "$DIST_DIR/CRIVO DJ.app"
 codesign --verify --deep --strict "$DIST_DIR/CRIVO DJ.app"
 
+DMG_ROOT="$ROOT/build/dmg"
+rm -rf "$DMG_ROOT"
+mkdir -p "$DMG_ROOT"
+ditto "$DIST_DIR/CRIVO DJ.app" "$DMG_ROOT/CRIVO DJ.app"
+ln -s /Applications "$DMG_ROOT/Applications"
+rm -f "$DIST_DIR/CRIVO-DJ-macOS.dmg"
+hdiutil create -volname "CRIVO DJ" -srcfolder "$DMG_ROOT" -ov -format UDZO "$DIST_DIR/CRIVO-DJ-macOS.dmg"
+
 echo "Aplicativo criado em: $DIST_DIR/CRIVO DJ.app"
+echo "Imagem de instalação criada em: $DIST_DIR/CRIVO-DJ-macOS.dmg"
 

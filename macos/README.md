@@ -41,7 +41,20 @@ O FFmpeg é empacotado junto com as dependências da aplicação. O usuário fin
 precisa instalar Homebrew, Python ou ferramentas adicionais depois que o `.app` estiver
 montado.
 
-## Gerar o aplicativo
+## Gerar o aplicativo no Mac de teste
+
+O caminho mais simples é clicar com o botão direito em `MONTAR-APLICATIVO.command`,
+escolher **Abrir** e confirmar. O script cria tanto `CRIVO DJ.app` quanto
+`CRIVO-DJ-macOS.dmg` dentro da pasta `dist`.
+
+Se o macOS informar que o arquivo não tem permissão, execute no Terminal:
+
+```bash
+chmod +x MONTAR-APLICATIVO.command
+./MONTAR-APLICATIVO.command
+```
+
+Para fazer manualmente:
 
 ```bash
 chmod +x scripts/build_macos.sh
