@@ -29,11 +29,13 @@ from PySide6.QtWidgets import (
 )
 
 from .downloads import download_track, resolve_url
+from .audit import audit_tracks, prepare_set
 from .metadata import missing_fields, read_track, scan_audio
 from .models import Track
 from .organizer import organize_tracks
 from .paths import find_rekordbox_database
 from .rekordbox import audit_database, write_playlist
+from .rekordbox_organizer import create_grouped_playlists, load_library
 from .track_state import TrackRegistry
 
 
@@ -241,7 +243,35 @@ class MainWindow(QMainWindow):
         execute = self.button("ORGANIZAR", True)
         execute.clicked.connect(self._execute_organize)
         page.layout.addWidget(execute, alignment=Qt.AlignRight)
-        self.tabs.addTab(page, "ORGANIZAR")
+        organizer_tabs = QTabWidget()
+        organizer_tabs.addTab(page, "ARQUIVOS DO COMPUTADOR / DOWNLOADS ATUAIS")
+        rb_page = Page("ORGANIZAR BIBLIOTECA DO REKORDBOX", "Crie playlists por data, gênero e BPM já analisado sem mover os arquivos da coleção.")
+        rb_source = QHBoxLayout()
+        self.rb_organizer_database = QLineEdit()
+        self.rb_organizer_database.setPlaceholderText("Localizar master.db automaticamente")
+        choose_rb = self.button("ESCOLHER")
+        choose_rb.clicked.connect(lambda: self._choose_database_for(self.rb_organizer_database))
+        read_rb = self.button("LER BIBLIOTECA", True)
+        read_rb.clicked.connect(self._load_rekordbox_organizer)
+        rb_source.addWidget(self.rb_organizer_database, 1); rb_source.addWidget(choose_rb); rb_source.addWidget(read_rb)
+        rb_page.layout.addLayout(rb_source)
+        options = QHBoxLayout()
+        self.rb_mode = QComboBox()
+        for text, value in (("Data", "date"), ("Gênero", "genre"), ("Data + gênero", "date_genre"), ("BPM já analisado", "bpm"), ("Gênero + BPM", "genre_bpm"), ("Data + BPM", "date_bpm"), ("Data + gênero + BPM", "date_genre_bpm")):
+            self.rb_mode.addItem(text, value)
+        self.rb_prefix = QLineEdit("CRIVO DJ")
+        self.rb_include_unanalyzed = QCheckBox("Criar também BPM não analisado")
+        self.rb_include_unanalyzed.setChecked(True)
+        options.addWidget(QLabel("ORGANIZAR POR")); options.addWidget(self.rb_mode); options.addWidget(QLabel("NOME INICIAL")); options.addWidget(self.rb_prefix, 1); options.addWidget(self.rb_include_unanalyzed)
+        rb_page.layout.addLayout(options)
+        self.rb_organizer_table = QTableWidget(0, 6)
+        self.rb_organizer_table.setHorizontalHeaderLabels(["TRACK", "ARTISTA", "GÊNERO", "BPM", "PLAYLIST(S)", "ANÁLISE"])
+        self.rb_organizer_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        rb_page.layout.addWidget(self.rb_organizer_table, 1)
+        self.rb_create = self.button("CRIAR PLAYLISTS", True); self.rb_create.setEnabled(False); self.rb_create.clicked.connect(self._create_rekordbox_groups)
+        rb_page.layout.addWidget(self.rb_create, alignment=Qt.AlignRight)
+        organizer_tabs.addTab(rb_page, "BIBLIOTECA DO REKORDBOX")
+        self.tabs.addTab(organizer_tabs, "ORGANIZAR")
 
     def _build_audit_page(self):
         page = Page("AUDITORIA", "Confira a biblioteca do Rekordbox sem alterar nada. Revise arquivos ausentes, dados incompletos, análises e playlists.")
@@ -262,11 +292,15 @@ class MainWindow(QMainWindow):
         self.audit_filter.setPlaceholderText("Pesquisar track, artista, problema, playlist ou local")
         self.audit_filter.textChanged.connect(self._filter_audit)
         page.layout.addWidget(self.audit_filter)
-        self.audit_table = QTableWidget(0, 6)
-        self.audit_table.setHorizontalHeaderLabels(["TRACK", "ARTISTA", "PROBLEMA", "PLAYLISTS", "ANÁLISE", "LOCAL"])
+        self.audit_table = QTableWidget(0, 10)
+        self.audit_table.setHorizontalHeaderLabels(["TRACK", "ARTISTA", "PROBLEMA", "DIAGNÓSTICO", "PRIORIDADE", "IMPACTO", "PLAYLISTS", "FORMATO", "BITRATE", "LOCAL"])
         self.audit_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.audit_table.setAlternatingRowColors(True)
         page.layout.addWidget(self.audit_table, 1)
+        self.prepare_set_button = self.button("PREPARAR SET")
+        self.prepare_set_button.setEnabled(False)
+        self.prepare_set_button.clicked.connect(self._prepare_set)
+        page.layout.addWidget(self.prepare_set_button, alignment=Qt.AlignRight)
         self.tabs.addTab(page, "AUDITORIA")
 
     def _choose_directory(self, target: QLineEdit):
@@ -279,12 +313,45 @@ class MainWindow(QMainWindow):
         if selected:
             self.database_path.setText(selected)
 
+    def _choose_database_for(self, target: QLineEdit):
+        selected, _ = QFileDialog.getOpenFileName(self, "Escolher master.db", str(Path.home()), "Banco do Rekordbox (master.db)")
+        if selected:
+            target.setText(selected)
+
     def _detect_database(self):
         try:
-            self.database_path.setText(str(find_rekordbox_database()))
+            detected = str(find_rekordbox_database())
+            self.database_path.setText(detected)
+            self.rb_organizer_database.setText(detected)
             self.statusBar().showMessage("Base do Rekordbox detectada.")
         except FileNotFoundError:
             self.database_path.setPlaceholderText("master.db não localizado — escolha manualmente")
+
+    def _load_rekordbox_organizer(self):
+        path = Path(self.rb_organizer_database.text()).expanduser()
+        self.run(load_library, (path,), self._rekordbox_organizer_loaded, "Lendo a biblioteca sem alterar nada…")
+
+    def _rekordbox_organizer_loaded(self, tracks):
+        self.rb_organizer_tracks = tracks
+        self.rb_organizer_table.setRowCount(len(tracks))
+        for row, track in enumerate(tracks):
+            for column, value in enumerate((track.title, track.artist, track.genre, str(track.bpm or "Não analisado"), "; ".join(track.playlists), track.analysis)):
+                self.rb_organizer_table.setItem(row, column, QTableWidgetItem(value))
+        self.rb_create.setEnabled(bool(tracks))
+        self.statusBar().showMessage(f"{len(tracks)} track(s) lidas. Nenhum arquivo foi movido.")
+
+    def _create_rekordbox_groups(self):
+        if not getattr(self, "rb_organizer_tracks", None):
+            return
+        database = Path(self.rb_organizer_database.text()).expanduser()
+        args = (database, self.rb_organizer_tracks, self.rb_mode.currentData(), self.rb_prefix.text().strip(), self.rb_include_unanalyzed.isChecked())
+        self.run(create_grouped_playlists, args, self._rekordbox_groups_created, "Criando playlists com backup e verificação…")
+
+    def _rekordbox_groups_created(self, results):
+        for result in results:
+            for track in self.rb_organizer_tracks:
+                self.track_registry.register(track, "RekordboxExported", playlist=result["playlistName"])
+        self.info(f"{len(results)} playlist(s) criadas e verificadas no Rekordbox.")
 
     def _scan_organize(self):
         source = Path(self.organize_source.text()).expanduser()
@@ -362,15 +429,21 @@ class MainWindow(QMainWindow):
         self.audit_summary.setText(
             f"{summary['total']} tracks  •  {summary['healthy']} saudáveis  •  {summary['attention']} precisam de atenção  •  {summary['missingFiles']} sem arquivo físico"
         )
-        tracks = result["tracks"]
-        self.audit_table.setRowCount(len(tracks))
-        for row, track in enumerate(tracks):
-            values = [track["title"], track["artist"], ", ".join(track["problems"]) or "Saudável", ", ".join(track["playlists"]), track["analysis"], track["location"]]
+        tracks = [Track(path=Path(item["location"]), title=item["title"], artist=item["artist"], album=item["album"], genre=item["genre"], year=item["year"] or None, bpm=item["bpm"] or None, key=item["key"], bitrate=item["bitrate"], sample_rate=item["sampleRate"], playlists=item["playlists"], analysis=item["analysis"]) for item in result["tracks"]]
+        self.audit_rows = audit_tracks(tracks)
+        self.audit_table.setRowCount(len(self.audit_rows))
+        for row, track in enumerate(self.audit_rows):
+            values = [track.title, track.artist, track.problem, track.diagnosis, track.priority, track.impact, track.playlists, track.format, str(track.bitrate or "—"), track.path]
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 item.setFlags(item.flags() & ~Qt.ItemIsEditable)
                 self.audit_table.setItem(row, column, item)
         self.statusBar().showMessage("Auditoria concluída sem alterar a biblioteca.")
+        self.prepare_set_button.setEnabled(bool(self.audit_rows))
+
+    def _prepare_set(self):
+        result = prepare_set(self.audit_rows)
+        self.info(f"PREPARAR SET\n\nBloqueios confirmados: {len(result['blocked'])}\nPontos para revisar: {len(result['review'])}\nInformações: {len(result['information'])}\n\n{result['limitation']}")
 
     def _filter_audit(self, text: str):
         query = text.casefold().strip()
