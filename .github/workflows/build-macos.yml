@@ -51,6 +51,9 @@ jobs:
           helper_code=$?
           cat smoke-test.log
           if [ $app_code -ne 0 ] || [ $helper_code -ne 0 ]; then
+            while IFS= read -r line; do
+              printf '::error title=Diagnóstico do aplicativo::%s\n' "$line"
+            done < smoke-test.log
             exit 1
           fi
       - uses: actions/upload-artifact@v4
