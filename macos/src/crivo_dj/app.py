@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -35,35 +36,43 @@ from .rekordbox import audit_database, write_playlist
 
 
 STYLE = """
-QWidget { background: #101722; color: #edf1f7; font-family: "Helvetica Neue"; font-size: 13px; }
-QMainWindow { background: #101722; }
-QTabWidget::pane { border: 0; }
-QTabBar::tab { background: #101722; color: #8e9bb0; padding: 16px 28px; border-bottom: 2px solid transparent; font-weight: 600; }
-QTabBar::tab:selected { color: #80e8c4; border-bottom: 2px solid #80e8c4; }
-QTabBar::tab:hover { background: #192332; }
-QFrame#card { background: #182232; border: 1px solid #29364b; border-radius: 12px; }
+QWidget { background: #bbb7af; color: #11110f; font-family: Arial; font-size: 12px; }
+QMainWindow { background: #bbb7af; }
+QFrame#brandBar { background: #aaa69e; border-bottom: 1px solid #716e68; }
+QFrame#brandBar QLabel { background: transparent; }
+QLabel#brand { font-size: 15px; font-weight: 800; }
+QLabel#brandMeta { color: #403e3a; font-size: 10px; font-weight: 700; }
+QMenuBar { background: #aaa69e; border-bottom: 1px solid #716e68; }
+QMenuBar::item:selected, QMenu { background: #f3f1eb; color: #11110f; }
+QTabWidget::pane { border: 1px solid #77736d; top: -1px; }
+QTabBar::tab { min-width: 122px; background: #34322f; color: #ffffff; padding: 12px 20px; border-right: 2px solid #a6a29a; font-weight: 800; }
+QTabBar::tab:selected { background: #11110f; }
+QTabBar::tab:hover { background: #242320; }
+QFrame#card { background: #d2cec6; border: 1px solid #77736d; }
 QFrame#card QLabel, QFrame#card QCheckBox { background: transparent; }
-QPushButton { min-height: 36px; padding: 0 16px; border: 1px solid #35445d; border-radius: 7px; background: #202e42; font-weight: 600; }
-QPushButton:hover { background: #2c3e57; border-color: #6583a5; }
-QPushButton:disabled { color: #637188; background: #172131; border-color: #243044; }
-QPushButton#primary { background: #80e8c4; color: #102820; border: 0; }
-QPushButton#primary:hover { background: #adf6db; }
-QPushButton#primary:disabled { background: #345c51; color: #819b92; }
-QLineEdit { min-height: 38px; background: #101925; border: 1px solid #35445d; border-radius: 7px; padding: 0 12px; selection-background-color: #365c78; }
-QLineEdit:focus { border-color: #80e8c4; }
-QTableWidget { background: #141d2b; alternate-background-color: #182333; border: 1px solid #29364b; border-radius: 8px; selection-background-color: #2c4358; selection-color: #ffffff; }
-QTableWidget::item { padding: 8px; border: 0; }
-QHeaderView::section { background: #202c3e; color: #a7b6ca; padding: 12px 8px; border: 0; font-size: 11px; font-weight: 700; }
-QLabel#title { font-size: 25px; font-weight: 700; }
-QLabel#hint { color: #9baac1; font-size: 12px; }
-QLabel#eyebrow { color: #9baac1; font-size: 10px; font-weight: 700; }
-QLabel#badge { color: #80e8c4; background: #1c3534; padding: 8px 14px; border-radius: 7px; font-size: 11px; font-weight: 700; }
-QLabel#summary { color: #c8d5e8; }
-QProgressBar { border: 0; background: #263348; border-radius: 3px; }
-QProgressBar::chunk { background: #80e8c4; border-radius: 3px; }
-QCheckBox { spacing: 9px; }
-QStatusBar { color: #8e9bb0; font-size: 11px; }
-QToolTip { background: #28384f; color: white; border: 1px solid #526b8b; padding: 6px; }
+QPushButton { min-height: 34px; padding: 0 16px; border: 1px solid #77736d; background: #d8d4cc; color: #11110f; font-weight: 700; }
+QPushButton:hover { background: #f2f0e9; border-color: #11110f; }
+QPushButton:pressed { background: #aaa69e; }
+QPushButton:disabled { color: #8b8881; background: #c4c0b8; border-color: #aaa69e; }
+QPushButton#primary { background: #11110f; color: #ffffff; border: 1px solid #11110f; }
+QPushButton#primary:hover { background: #34322f; }
+QPushButton#primary:disabled { background: #77736d; color: #d2cec6; border-color: #77736d; }
+QLineEdit { min-height: 36px; background: #f3f1eb; color: #11110f; border: 1px solid #8b8881; padding: 0 10px; selection-background-color: #34322f; selection-color: #ffffff; }
+QLineEdit:focus { border: 2px solid #11110f; }
+QTableWidget { background: #e3e0d9; alternate-background-color: #d2cec6; color: #11110f; border: 1px solid #77736d; gridline-color: #aaa69e; selection-background-color: #34322f; selection-color: #ffffff; }
+QTableWidget::item { padding: 7px; border: 0; }
+QHeaderView::section { background: #aaa69e; color: #11110f; padding: 10px 7px; border: 0; border-right: 1px solid #8b8881; font-size: 10px; font-weight: 800; }
+QLabel#title { font-size: 22px; font-weight: 800; }
+QLabel#hint { color: #4f4c47; font-size: 11px; font-weight: 600; }
+QLabel#eyebrow { color: #34322f; font-size: 9px; font-weight: 800; }
+QLabel#badge { color: #ffffff; background: #11110f; padding: 8px 13px; font-size: 10px; font-weight: 800; }
+QLabel#summary { color: #34322f; font-weight: 700; }
+QProgressBar { border: 1px solid #8b8881; background: #d2cec6; }
+QProgressBar::chunk { background: #11110f; }
+QCheckBox { spacing: 8px; }
+QStatusBar { background: #aaa69e; color: #34322f; border-top: 1px solid #77736d; font-size: 10px; }
+QToolTip { background: #11110f; color: #ffffff; border: 1px solid #11110f; padding: 6px; }
+QMessageBox { background: #d2cec6; }
 """
 
 
@@ -105,15 +114,32 @@ class Page(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("CRIVO DJ 0.2 · Pesquisa musical")
+        self.setWindowTitle("CRIVO DJ por MANELZ0RD")
         self.resize(1280, 860)
         self.setMinimumSize(1040, 720)
         self.pool = QThreadPool.globalInstance()
         self.download_tracks: list[Track] = []
         self.organize_tracks: list[Track] = []
         self.setStatusBar(QStatusBar())
+        central = QWidget()
+        central_layout = QVBoxLayout(central)
+        central_layout.setContentsMargins(0, 0, 0, 0)
+        central_layout.setSpacing(0)
+        brand_bar = QFrame()
+        brand_bar.setObjectName("brandBar")
+        brand_layout = QHBoxLayout(brand_bar)
+        brand_layout.setContentsMargins(12, 8, 12, 8)
+        brand = QLabel("CRIVO DJ por MANELZ0RD")
+        brand.setObjectName("brand")
+        brand_meta = QLabel("macOS  •  VERSÃO EM DESENVOLVIMENTO")
+        brand_meta.setObjectName("brandMeta")
+        brand_layout.addWidget(brand)
+        brand_layout.addStretch()
+        brand_layout.addWidget(brand_meta)
+        central_layout.addWidget(brand_bar)
         self.tabs = QTabWidget()
-        self.setCentralWidget(self.tabs)
+        central_layout.addWidget(self.tabs, 1)
+        self.setCentralWidget(central)
         self._build_download_page()
         self._build_organize_page()
         self._build_audit_page()
@@ -154,7 +180,7 @@ class MainWindow(QMainWindow):
         from .download_panel import DownloadPanel
         self.download_panel = DownloadPanel(self.pool)
         self.download_panel.downloaded.connect(lambda path: self.organize_source.setText(path))
-        self.tabs.addTab(self.download_panel, "Pesquisa e downloads")
+        self.tabs.addTab(self.download_panel, "BAIXAR")
 
     def closeEvent(self, event):
         if self.download_panel.is_busy:
@@ -165,7 +191,7 @@ class MainWindow(QMainWindow):
             event.accept()
 
     def _build_organize_page(self):
-        page = Page("ORGANIZAR", "Organize downloads ou escolha uma pasta que já contenha sua pesquisa musical.")
+        page = Page("ORGANIZAR TRACKS", "Organize os downloads atuais ou escolha uma pasta que já contenha sua pesquisa musical.")
         for label, attribute in (("ORIGEM", "organize_source"), ("DESTINO", "organize_destination")):
             row = QHBoxLayout()
             edit = QLineEdit()
@@ -200,7 +226,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(page, "ORGANIZAR")
 
     def _build_audit_page(self):
-        page = Page("SAÚDE DO REKORDBOX", "Escaneie sem alterar nada. Revise arquivos ausentes, dados incompletos, análises e playlists.")
+        page = Page("AUDITORIA", "Confira a biblioteca do Rekordbox sem alterar nada. Revise arquivos ausentes, dados incompletos, análises e playlists.")
         row = QHBoxLayout()
         self.database_path = QLineEdit()
         choose = self.button("ESCOLHER BASE")
