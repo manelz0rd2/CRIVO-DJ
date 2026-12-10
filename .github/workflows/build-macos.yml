@@ -44,8 +44,17 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          "dist/CRIVO DJ.app/Contents/MacOS/CRIVO DJ" --smoke-test
+          set +e
+          "dist/CRIVO DJ.app/Contents/MacOS/CRIVO DJ" --smoke-test > smoke-test.log 2>&1
+          code=$?
+          cat smoke-test.log
+          exit $code
           "dist/CRIVO DJ.app/Contents/Resources/spotdl-runtime/crivo-spotdl-helper" --help >/dev/null
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: smoke-test-${{ matrix.package }}
+          path: macos/smoke-test.log
       - name: Assinatura ad hoc e pacote
         run: |
           codesign --force --deep --sign - "dist/CRIVO DJ.app"
