@@ -28,6 +28,11 @@ venv/
 build/
 dist/
 *.spec
+.pyinstaller-cache/
+macos/dist-fixed/
+macos/dist-v2/
+macos/vendor/
+*.egg-info/
 .recovery-*/
 
 # Dependências binárias distribuídas apenas nas Releases

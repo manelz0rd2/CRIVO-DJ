@@ -35,19 +35,35 @@ from .rekordbox import audit_database, write_playlist
 
 
 STYLE = """
-QWidget { background: #d8d5cc; color: #151515; font-family: -apple-system, Helvetica Neue; font-size: 13px; }
-QMainWindow { background: #bcb9b1; }
-QTabWidget::pane { border: 1px solid #77736b; }
-QTabBar::tab { background: #aaa79f; padding: 12px 24px; border: 1px solid #77736b; }
-QTabBar::tab:selected { background: #171717; color: white; }
-QPushButton { min-height: 34px; padding: 0 16px; border: 1px solid #77736b; background: #ebe9e3; font-weight: 600; }
-QPushButton:hover { background: #ffffff; }
-QPushButton#primary { background: #171717; color: white; border-color: #171717; }
-QLineEdit { min-height: 34px; background: #f4f2ed; border: 1px solid #88847b; padding: 0 8px; }
-QTableWidget { background: #eeecc6; alternate-background-color: #dfddd5; gridline-color: #aaa69d; }
-QHeaderView::section { background: #aaa79f; padding: 7px; border: 0; font-weight: 700; }
-QLabel#title { font-size: 22px; font-weight: 800; }
-QLabel#hint { color: #56534d; }
+QWidget { background: #101722; color: #edf1f7; font-family: "Helvetica Neue"; font-size: 13px; }
+QMainWindow { background: #101722; }
+QTabWidget::pane { border: 0; }
+QTabBar::tab { background: #101722; color: #8e9bb0; padding: 16px 28px; border-bottom: 2px solid transparent; font-weight: 600; }
+QTabBar::tab:selected { color: #80e8c4; border-bottom: 2px solid #80e8c4; }
+QTabBar::tab:hover { background: #192332; }
+QFrame#card { background: #182232; border: 1px solid #29364b; border-radius: 12px; }
+QFrame#card QLabel, QFrame#card QCheckBox { background: transparent; }
+QPushButton { min-height: 36px; padding: 0 16px; border: 1px solid #35445d; border-radius: 7px; background: #202e42; font-weight: 600; }
+QPushButton:hover { background: #2c3e57; border-color: #6583a5; }
+QPushButton:disabled { color: #637188; background: #172131; border-color: #243044; }
+QPushButton#primary { background: #80e8c4; color: #102820; border: 0; }
+QPushButton#primary:hover { background: #adf6db; }
+QPushButton#primary:disabled { background: #345c51; color: #819b92; }
+QLineEdit { min-height: 38px; background: #101925; border: 1px solid #35445d; border-radius: 7px; padding: 0 12px; selection-background-color: #365c78; }
+QLineEdit:focus { border-color: #80e8c4; }
+QTableWidget { background: #141d2b; alternate-background-color: #182333; border: 1px solid #29364b; border-radius: 8px; selection-background-color: #2c4358; selection-color: #ffffff; }
+QTableWidget::item { padding: 8px; border: 0; }
+QHeaderView::section { background: #202c3e; color: #a7b6ca; padding: 12px 8px; border: 0; font-size: 11px; font-weight: 700; }
+QLabel#title { font-size: 25px; font-weight: 700; }
+QLabel#hint { color: #9baac1; font-size: 12px; }
+QLabel#eyebrow { color: #9baac1; font-size: 10px; font-weight: 700; }
+QLabel#badge { color: #80e8c4; background: #1c3534; padding: 8px 14px; border-radius: 7px; font-size: 11px; font-weight: 700; }
+QLabel#summary { color: #c8d5e8; }
+QProgressBar { border: 0; background: #263348; border-radius: 3px; }
+QProgressBar::chunk { background: #80e8c4; border-radius: 3px; }
+QCheckBox { spacing: 9px; }
+QStatusBar { color: #8e9bb0; font-size: 11px; }
+QToolTip { background: #28384f; color: white; border: 1px solid #526b8b; padding: 6px; }
 """
 
 
@@ -75,6 +91,8 @@ class Page(QWidget):
     def __init__(self, title: str, hint: str):
         super().__init__()
         self.layout = QVBoxLayout(self)
+        self.layout.setContentsMargins(28, 24, 28, 24)
+        self.layout.setSpacing(16)
         title_label = QLabel(title)
         title_label.setObjectName("title")
         self.layout.addWidget(title_label)
@@ -87,8 +105,9 @@ class Page(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("CRIVO DJ por MANELZ0RD")
-        self.resize(1240, 780)
+        self.setWindowTitle("CRIVO DJ 0.2 · Pesquisa musical")
+        self.resize(1280, 860)
+        self.setMinimumSize(1040, 720)
         self.pool = QThreadPool.globalInstance()
         self.download_tracks: list[Track] = []
         self.organize_tracks: list[Track] = []
@@ -105,7 +124,14 @@ class MainWindow(QMainWindow):
 
     def error(self, message: str):
         self.statusBar().showMessage("A operação encontrou um erro.")
-        QMessageBox.critical(self, "CRIVO DJ", message)
+        from .download_engine import classify_error
+        problem = classify_error(RuntimeError(message))
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle("Não foi possível concluir")
+        box.setText(message if message.startswith(("Feche ", "Escolha ", "Leia ", "Adicione ", "Pasta não ", "Arquivo não ", "O master.db")) else str(problem))
+        box.setDetailedText(message)
+        box.exec()
 
     def info(self, message: str):
         QMessageBox.information(self, "CRIVO DJ", message)
@@ -125,42 +151,18 @@ class MainWindow(QMainWindow):
         return button
 
     def _build_download_page(self):
-        page = Page("BAIXAR TRACKS", "Cole ou arraste links do YouTube, SoundCloud ou Spotify. Tracks individuais e playlists são aceitas.")
-        row = QHBoxLayout()
-        self.url_input = QLineEdit()
-        self.url_input.setPlaceholderText("Cole o link aqui")
-        add = self.button("ADICIONAR", True)
-        add.clicked.connect(self._resolve_link)
-        self.url_input.returnPressed.connect(self._resolve_link)
-        row.addWidget(self.url_input, 1)
-        row.addWidget(add)
-        page.layout.addLayout(row)
-        target_row = QHBoxLayout()
-        self.download_folder = QLineEdit(str(Path.home() / "Music" / "CRIVO DJ"))
-        choose = self.button("ESCOLHER PASTA")
-        choose.clicked.connect(lambda: self._choose_directory(self.download_folder))
-        target_row.addWidget(QLabel("SALVAR EM"))
-        target_row.addWidget(self.download_folder, 1)
-        target_row.addWidget(choose)
-        page.layout.addLayout(target_row)
-        self.download_table = QTableWidget(0, 5)
-        self.download_table.setHorizontalHeaderLabels(["FAIXA", "ARTISTA", "FONTE", "DURAÇÃO", "STATUS"])
-        self.download_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.download_table.setAlternatingRowColors(True)
-        page.layout.addWidget(self.download_table, 1)
-        actions = QHBoxLayout()
-        remove = self.button("REMOVER SELECIONADAS")
-        remove.clicked.connect(self._remove_download_rows)
-        start = self.button("INICIAR DOWNLOAD", True)
-        start.clicked.connect(self._start_downloads)
-        actions.addWidget(remove)
-        actions.addStretch()
-        actions.addWidget(start)
-        page.layout.addLayout(actions)
-        page.setAcceptDrops(True)
-        page.dragEnterEvent = lambda event: event.acceptProposedAction() if event.mimeData().hasUrls() or event.mimeData().hasText() else None
-        page.dropEvent = self._drop_links
-        self.tabs.addTab(page, "BAIXAR")
+        from .download_panel import DownloadPanel
+        self.download_panel = DownloadPanel(self.pool)
+        self.download_panel.downloaded.connect(lambda path: self.organize_source.setText(path))
+        self.tabs.addTab(self.download_panel, "Pesquisa e downloads")
+
+    def closeEvent(self, event):
+        if self.download_panel.is_busy:
+            self.download_panel.pause_downloads()
+            self.statusBar().showMessage("Aguardando a pausa. Feche a janela novamente quando a operação encerrar.")
+            event.ignore()
+        else:
+            event.accept()
 
     def _build_organize_page(self):
         page = Page("ORGANIZAR", "Organize downloads ou escolha uma pasta que já contenha sua pesquisa musical.")
@@ -239,61 +241,6 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Base do Rekordbox detectada.")
         except FileNotFoundError:
             self.database_path.setPlaceholderText("master.db não localizado — escolha manualmente")
-
-    def _drop_links(self, event):
-        urls = [url.toString() for url in event.mimeData().urls()]
-        text = event.mimeData().text()
-        candidates = urls or [part for part in text.split() if part.startswith(("http://", "https://"))]
-        if candidates:
-            self.url_input.setText(candidates[0])
-            self._resolve_link()
-            event.acceptProposedAction()
-
-    def _resolve_link(self):
-        url = self.url_input.text().strip()
-        if not url:
-            return
-        self.run(resolve_url, (url,), self._links_resolved, "Lendo dados da track ou playlist…")
-
-    def _links_resolved(self, tracks: list[Track]):
-        self.download_tracks.extend(tracks)
-        self.url_input.clear()
-        self._refresh_download_table()
-        self.statusBar().showMessage(f"{len(tracks)} track(s) adicionada(s) à lista.")
-
-    def _refresh_download_table(self):
-        self.download_table.setRowCount(len(self.download_tracks))
-        for row, track in enumerate(self.download_tracks):
-            values = [track.title, track.artist, track.source, f"{int(track.duration // 60)}:{int(track.duration % 60):02d}" if track.duration else "", track.status]
-            for column, value in enumerate(values):
-                self.download_table.setItem(row, column, QTableWidgetItem(str(value)))
-
-    def _remove_download_rows(self):
-        rows = sorted({index.row() for index in self.download_table.selectedIndexes()}, reverse=True)
-        for row in rows:
-            self.download_tracks.pop(row)
-        self._refresh_download_table()
-
-    def _start_downloads(self):
-        if not self.download_tracks:
-            self.error("Adicione pelo menos uma track ou playlist.")
-            return
-        destination = Path(self.download_folder.text()).expanduser()
-
-        def task():
-            downloaded: list[Path] = []
-            for track in self.download_tracks:
-                track.status = "Baixando"
-                downloaded.extend(download_track(track, destination))
-                track.status = "Concluído"
-            return downloaded
-
-        self.run(task, (), self._downloads_finished, "Baixando tracks…")
-
-    def _downloads_finished(self, files: list[Path]):
-        self._refresh_download_table()
-        self.organize_source.setText(self.download_folder.text())
-        self.statusBar().showMessage(f"Download concluído: {len(files)} arquivo(s).")
 
     def _scan_organize(self):
         source = Path(self.organize_source.text()).expanduser()
@@ -392,6 +339,17 @@ def main() -> int:
     window = MainWindow()
     window.show()
     if smoke_test:
+        import subprocess
+        import threading
+        from .download_engine import _options, _run_helper, _bundled_ffmpeg
+        options = _options()
+        subprocess.run([_bundled_ffmpeg(), '-version'], check=True, capture_output=True, timeout=15)
+        deno = options.get('js_runtimes', {}).get('deno', {}).get('path')
+        if not deno:
+            raise RuntimeError('O runtime Deno não foi encontrado no pacote.')
+        subprocess.run([deno, '--version'], check=True, capture_output=True, timeout=15)
+        _run_helper(['--help'], threading.Event(), timeout=30)
+        print('CRIVO 0.2: interface, FFmpeg, Deno e auxiliar Spotify OK', flush=True)
         QTimer.singleShot(1000, application.quit)
     return application.exec()
 

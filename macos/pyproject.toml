@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "crivo-dj-macos"
-version = "0.1.0"
+version = "0.2.0"
 description = "CRIVO DJ para macOS"
 requires-python = ">=3.11,<3.13"
 dependencies = [

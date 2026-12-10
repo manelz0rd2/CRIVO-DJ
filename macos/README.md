@@ -26,14 +26,14 @@ Esta base já inclui:
 
 ## Executar durante o desenvolvimento
 
-Requer macOS 12 ou mais recente e Python 3.11 ou 3.12.
+Este build local requer macOS 14 ou mais recente e Python 3.11 ou 3.12.
 
 ```bash
-cd "CRIVO DJ macOS"
+cd macos
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+python -m pip install -e .
 python -m crivo_dj
 ```
 
@@ -67,6 +67,26 @@ PYTHONPATH=src python -m pytest -q tests/test_rekordbox_sandbox.py
 Esse teste copia o banco para um diretório temporário, cria uma playlist, repete a
 operação para verificar que não há duplicação e compara o hash do banco real antes e
 depois.
+
+## Melhorias locais 0.2
+
+- Nova interface escura, andamento por faixa, pausa e retomada da fila.
+- Links do Spotify são separados em faixas antes de iniciar downloads.
+- Busca automática no YouTube e, quando necessário, no SoundCloud.
+- Artista, título, versão e duração são comparados; resultados incertos podem ser
+  ouvidos na fonte e selecionados manualmente dentro do aplicativo.
+- Prévias curtas não são tratadas como músicas completas.
+- Até três tentativas para falhas temporárias de download (pausas de 2 e 5 segundos).
+  Consultas às fontes e ao Spotify fazem até duas tentativas.
+- Falhas individuais não interrompem o restante da fila; detalhes técnicos ficam
+  separados das mensagens principais.
+- A fila e a pasta escolhida são lembradas entre sessões. Arquivos já concluídos
+  são preservados; downloads temporários são limpos após erros ou cancelamento.
+- O pacote inclui Deno para as verificações JavaScript do YouTube.
+
+A busca por correspondência é conservadora e não garante a identidade do áudio.
+Quando a versão ou a duração diferem, o aplicativo pede revisão. Converter para
+MP3 a 320 kbps não melhora a qualidade original da fonte.
 
 ## Rekordbox
 

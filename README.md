@@ -1,3 +1,32 @@
+# CRIVO DJ macOS — versão de Talisson
+
+Adaptação local baseada no projeto [CRIVO-DJ de MANELZ0RD](https://github.com/manelz0rd2/CRIVO-DJ), commit base `b154349`.
+
+## Downloads
+
+Os aplicativos prontos para Apple Silicon e Intel ficam nas **Releases** deste repositório. Extraia o ZIP e abra o aplicativo. Python, FFmpeg e Deno estão incluídos. Requer macOS 14 ou mais recente.
+
+## Melhorias desta versão 0.2
+
+- Interface escura, progresso e mensagens por faixa.
+- Álbuns e playlists Spotify expandidos antes do download.
+- Busca automática no YouTube e SoundCloud, comparando artista, título, versão e duração.
+- Revisão manual de correspondências incertas; prévias curtas excluídas da seleção automática.
+- Retentativas de falhas temporárias, pausa e fila persistente.
+- Falhas individuais não interrompem a fila; concluídas não são repetidas.
+- Correções do empacotamento de ytmusicapi e do FFmpeg na leitura de playlists.
+
+O código macOS está em `macos/`. Instruções de montagem e testes em `macos/README.md`.
+30 testes passaram, com 1 teste de biblioteca real do Rekordbox pulado. Builds Intel testados pelo Rosetta e Apple Silicon testados neste Mac; não houve validação em um Mac Intel físico. Assinatura ad hoc, sem notarização Apple.
+
+## Créditos e licença
+
+Projeto original de MANELZ0RD. Os avisos de autoria e de terceiros foram preservados. O projeto original não declara uma licença pública de reutilização; esta adaptação não altera essa condição. Dependências mantêm suas próprias licenças.
+
+---
+
+## Documentação original
+
 <p align="center">
   <img src="Assets/CRIVO-DJ.png" width="144" alt="Ícone do CRIVO DJ">
 </p>

@@ -21,7 +21,7 @@ def _bundled_ffmpeg() -> str:
 def _spotdl_command() -> list[str]:
     if getattr(sys, "frozen", False):
         bundle = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
-        helper = bundle / "crivo-spotdl-helper"
+        helper = bundle / "spotdl-runtime" / "crivo-spotdl-helper"
         if not helper.is_file():
             raise FileNotFoundError("O componente interno do Spotify não foi encontrado no aplicativo.")
         return [str(helper)]
@@ -44,7 +44,8 @@ def validate_url(url: str) -> str:
     parsed = urlparse(url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise ValueError("Cole um link válido do YouTube, SoundCloud ou Spotify.")
-    if not any(name in parsed.netloc.lower() for name in ("youtube", "youtu.be", "soundcloud", "spotify")):
+    host = (parsed.hostname or '').lower()
+    if not any(host == name or host.endswith('.' + name) for name in ('youtube.com', 'youtu.be', 'soundcloud.com', 'spotify.com')):
         raise ValueError("Esta versão aceita YouTube, SoundCloud e Spotify.")
     return url
 
@@ -68,7 +69,7 @@ def _entry_track(entry: dict, fallback_url: str) -> Track:
 def resolve_url(url: str) -> list[Track]:
     url = validate_url(url)
     if "spotify" in urlparse(url).netloc.lower():
-        label = "Playlist do Spotify" if "/playlist/" in url else "Track do Spotify"
+        label = "Álbum do Spotify" if "/album/" in url else ("Playlist do Spotify" if "/playlist/" in url else "Track do Spotify")
         return [Track(source_url=url, title=label, source="Spotify", status="Será resolvida pelo spotDL")]
     from yt_dlp import YoutubeDL
 
@@ -105,8 +106,23 @@ def download_track(track: Track, destination: Path) -> list[Path]:
             "--ffmpeg",
             ffmpeg,
         ]
-        subprocess.run(command, check=True)
-        return [path for path in destination.rglob("*") if path.is_file() and path.resolve() not in before]
+        environment = os.environ.copy()
+        environment["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+        result = subprocess.run(
+            command, capture_output=True, text=True, errors="replace", env=environment,
+        )
+        files = [path for path in destination.rglob("*") if path.is_file() and path.resolve() not in before]
+        detail = (result.stderr.strip() + "\n" + result.stdout.strip()).strip()
+        partial_failure = any(marker in detail for marker in ("LookupError:", "AudioProviderError:"))
+        if result.returncode or not files or partial_failure:
+            detail = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", detail)
+            raise RuntimeError(
+                (f"O Spotify/spotDL não conseguiu concluir o download (código {result.returncode}).\n\n"
+                 if result.returncode else (f"Foram salvos {len(files)} arquivo(s), mas algumas faixas falharam.\n\n"
+                                           if files else "O Spotify/spotDL não gerou novos arquivos de áudio.\n\n"))
+                + (detail[-6000:] or "O componente não retornou detalhes do erro.")
+            )
+        return files
 
     from yt_dlp import YoutubeDL
 
