@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Iterable
 
@@ -45,9 +46,18 @@ def _database_from_options(path: Path) -> list[Path]:
     if not path.is_file():
         return []
     try:
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        text = path.read_text(encoding="utf-8-sig")
+        data = json.loads(text)
     except (OSError, ValueError):
-        return []
+        # Some rekordboxAgent builds have emitted Windows paths without JSON
+        # escaping. Reading the explicit database field is safer than losing
+        # automatic discovery entirely.
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+        except OSError:
+            return []
+        match = re.search(r'"databasePath"\s*:\s*"([^"]+master\.db)"', text, re.IGNORECASE)
+        return [Path(match.group(1))] if match else []
     found: list[Path] = []
     for value in _strings(data):
         expanded = Path(os.path.expandvars(os.path.expanduser(value)))
