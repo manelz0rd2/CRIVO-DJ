@@ -3,7 +3,7 @@ name: Build CRIVO DJ for macOS
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, codex/official-macos-ui]
     paths:
       - "macos/**"
       - ".github/workflows/build-macos.yml"
@@ -54,7 +54,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: CRIVO-DJ-macOS-${{ matrix.package }}
-          path: macos/dist/CRIVO-DJ-macOS-${{ matrix.package }}.zip
+          path: |
+            macos/dist/CRIVO-DJ-macOS-${{ matrix.package }}.zip
+            macos/dist/CRIVO-DJ-macOS.dmg
           if-no-files-found: error
           compression-level: 0
 
