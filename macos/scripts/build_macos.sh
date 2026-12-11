@@ -54,6 +54,7 @@ fi
   --osx-bundle-identifier "com.manelz0rd.crivodj" \
   "${ICON_ARGS[@]}" \
   --add-data "$DIST_DIR/crivo-spotdl-helper:spotdl-runtime" \
+  --add-data "$ROOT/src/crivo_dj/resources:crivo_dj/resources" \
   --add-binary "$ROOT/vendor/deno:imageio_ffmpeg/binaries" \
   --collect-all yt_dlp_ejs \
   --collect-all pyrekordbox \
