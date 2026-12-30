@@ -7,7 +7,7 @@
 <p align="center"><strong>Da pesquisa ao Rekordbox, com auditoria e ferramentas USB.</strong></p>
 
 <p align="center">
-  <img alt="Versão" src="https://img.shields.io/badge/versão-0.11.0--beta.2-111111">
+  <img alt="Versão" src="https://img.shields.io/badge/versão-0.11.0--beta.3-111111">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-PowerShell%205.1-111111">
   <img alt="Instalação" src="https://img.shields.io/badge/instalação-MSI-111111">
   <img alt="macOS" src="https://img.shields.io/badge/macOS-em%20desenvolvimento-6f6b63">
@@ -22,11 +22,11 @@ O CRIVO DJ concentra o fluxo de pesquisa musical em um aplicativo para Windows. 
 
 ## Download para Windows
 
-[**Baixar CRIVO DJ v0.11.0-beta.2 para Windows**](https://github.com/manelz0rd2/CRIVO-DJ/releases/download/v0.11.0-beta.2/CRIVO-DJ-v0.11.0-beta.2-Windows-x64.msi)
+[**Baixar CRIVO DJ v0.11.0-beta.3 para Windows**](https://github.com/manelz0rd2/CRIVO-DJ/releases/download/v0.11.0-beta.3/CRIVO-DJ-v0.11.0-beta.3-Windows-x64.msi)
 
 Abra o arquivo MSI e conclua a instalação. O instalador inclui os componentes necessários para executar o CRIVO DJ no Windows x64.
 
-O repositório guarda o código-fonte, testes e documentação. O instalador pronto para uso fica anexado à [Release v0.11.0-beta.2](https://github.com/manelz0rd2/CRIVO-DJ/releases/tag/v0.11.0-beta.2).
+O repositório guarda o código-fonte, testes e documentação. O instalador pronto para uso fica anexado à [Release v0.11.0-beta.3](https://github.com/manelz0rd2/CRIVO-DJ/releases/tag/v0.11.0-beta.3).
 
 ## Do download da música ao Rekordbox
 

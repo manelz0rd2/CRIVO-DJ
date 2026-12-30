@@ -8,6 +8,21 @@ function ConvertTo-ProcessArgument {
     return '"'+($Value -replace '(\\*)"','$1$1\"' -replace '(\\+)$','$1$1')+'"'
 }
 
+function Add-ODTYtDlpRuntimeArguments {
+    param(
+        [Parameter(Mandatory)]$Arguments,
+        [Parameter(Mandatory)][string]$EnginePath
+    )
+    # O YouTube passou a exigir a resolução de desafios JavaScript para
+    # disponibilizar todos os formatos. O Deno viaja ao lado do yt-dlp no
+    # pacote do CRIVO; informar o caminho evita depender do PATH do usuário.
+    $deno=Join-Path (Split-Path -Parent $EnginePath) 'deno.exe'
+    if(Test-Path -LiteralPath $deno -PathType Leaf){
+        $Arguments.Add((ConvertTo-ProcessArgument '--js-runtimes'))
+        $Arguments.Add((ConvertTo-ProcessArgument ("deno:$deno")))
+    }
+}
+
 function Read-SharedUtf8Text {
     param([Parameter(Mandatory)][string]$Path)
     if(-not(Test-Path -LiteralPath $Path -PathType Leaf)){return ''}
@@ -25,6 +40,37 @@ function Get-ODTObjectProperty {
     $property=$InputObject.PSObject.Properties[$Name]
     if($null -eq $property -or $null -eq $property.Value){return $Default}
     return $property.Value
+}
+
+function Get-ODTBestThumbnailUrl {
+    param($InputObject,[string]$Fallback='')
+    $url=[string](Get-ODTObjectProperty $InputObject 'thumbnail' '')
+    $thumbnails=@(Get-ODTObjectProperty $InputObject 'thumbnails' @())
+    if($thumbnails.Count){
+        $best=$thumbnails|Sort-Object -Property @{Expression={
+            $width=0;$height=0
+            [void][int]::TryParse([string](Get-ODTObjectProperty $_ 'width' 0),[ref]$width)
+            [void][int]::TryParse([string](Get-ODTObjectProperty $_ 'height' 0),[ref]$height)
+            [Math]::Max(1,$width)*[Math]::Max(1,$height)
+        }} -Descending|Select-Object -First 1
+        $bestUrl=[string](Get-ODTObjectProperty $best 'url' '')
+        if($bestUrl){$url=$bestUrl}
+    }
+    if(-not$url){$url=$Fallback}
+    if($url -match '(?i)i1\.sndcdn\.com/artworks-'){$url=$url -replace '(?i)-(?:large|t\d+x\d+|original)(?=\.[a-z0-9]+(?:\?|$))','-t500x500'}
+    return $url
+}
+
+function Start-ODTUtf8Process {
+    param([Parameter(Mandatory)][string]$FilePath,[Parameter(Mandatory)][string]$Arguments,[Parameter(Mandatory)][string]$StdOut,[Parameter(Mandatory)][string]$StdErr)
+    $oldUtf8=$env:PYTHONUTF8;$oldEncoding=$env:PYTHONIOENCODING
+    try{
+        $env:PYTHONUTF8='1';$env:PYTHONIOENCODING='utf-8'
+        return Start-Process -FilePath $FilePath -ArgumentList $Arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput $StdOut -RedirectStandardError $StdErr
+    }finally{
+        if($null -eq $oldUtf8){Remove-Item Env:PYTHONUTF8 -ErrorAction SilentlyContinue}else{$env:PYTHONUTF8=$oldUtf8}
+        if($null -eq $oldEncoding){Remove-Item Env:PYTHONIOENCODING -ErrorAction SilentlyContinue}else{$env:PYTHONIOENCODING=$oldEncoding}
+    }
 }
 
 function ConvertTo-ODTSpotifyCanonicalUrl {
@@ -80,25 +126,62 @@ function Confirm-ODTDownloadedFile {
     }catch{return $null}
 }
 
+function ConvertTo-ODTXdjArtworkBytes {
+    <#
+      A linha XDJ/CDJ documentada pela AlphaTheta exibe artwork JPEG com
+      no máximo 800 x 800 px. Toda capa gravada pelo CRIVO passa por esta
+      função para não depender do formato ou da resolução retornados pela fonte.
+    #>
+    param(
+        [Parameter(Mandatory)][byte[]]$Bytes,
+        [ValidateRange(64,800)][int]$MaximumPixels=800,
+        [ValidateRange(60,100)][int]$JpegQuality=90
+    )
+    if(-not$Bytes -or $Bytes.Length -lt 16){throw 'A imagem da capa está vazia ou incompleta.'}
+    Add-Type -AssemblyName PresentationCore -ErrorAction Stop
+    Add-Type -AssemblyName WindowsBase -ErrorAction Stop
+    $input=New-Object IO.MemoryStream -ArgumentList (,([byte[]]$Bytes))
+    $output=New-Object IO.MemoryStream
+    try{
+        $decoder=[Windows.Media.Imaging.BitmapDecoder]::Create($input,[Windows.Media.Imaging.BitmapCreateOptions]::PreservePixelFormat,[Windows.Media.Imaging.BitmapCacheOption]::OnLoad)
+        if(-not$decoder.Frames.Count){throw 'A imagem da capa não pôde ser decodificada.'}
+        [Windows.Media.Imaging.BitmapSource]$source=$decoder.Frames[0]
+        $largest=[Math]::Max([double]$source.PixelWidth,[double]$source.PixelHeight)
+        if($largest -gt $MaximumPixels){
+            $scale=$MaximumPixels/$largest
+            $transform=New-Object Windows.Media.ScaleTransform($scale,$scale)
+            $resized=New-Object Windows.Media.Imaging.TransformedBitmap($source,$transform)
+            $resized.Freeze();$source=$resized
+        }
+        $encoder=New-Object Windows.Media.Imaging.JpegBitmapEncoder
+        $encoder.QualityLevel=$JpegQuality
+        $encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($source))
+        $encoder.Save($output)
+        return [byte[]]$output.ToArray()
+    }finally{$input.Dispose();$output.Dispose()}
+}
+
 function Set-ODTDownloadedMetadata {
     param([Parameter(Mandatory)]$Download,[Parameter(Mandatory)][System.IO.FileInfo]$File)
     if([bool](Get-ODTObjectProperty $Download 'MetadataApplied' $false)){return}
     $title=[string](Get-ODTObjectProperty $Download 'RequestedTitle' '')
     $artist=[string](Get-ODTObjectProperty $Download 'RequestedArtist' '')
     $thumbnail=[string](Get-ODTObjectProperty $Download 'RequestedThumbnail' '')
+    $embedArtwork=[bool](Get-ODTObjectProperty $Download 'EmbedArtwork' $true)
+    $embedMetadata=[bool](Get-ODTObjectProperty $Download 'EmbedMetadata' $true)
     $tagLibPath=Join-Path (Split-Path -Parent $PSScriptRoot) 'lib\TagLibSharp.dll'
-    if((-not$title -and -not$artist -and -not$thumbnail) -or -not(Test-Path -LiteralPath $tagLibPath -PathType Leaf)){$Download|Add-Member NoteProperty MetadataApplied $true -Force;return}
+    if(((-not$embedMetadata -or (-not$title -and -not$artist)) -and (-not$embedArtwork -or -not$thumbnail)) -or -not(Test-Path -LiteralPath $tagLibPath -PathType Leaf)){$Download|Add-Member NoteProperty MetadataApplied $true -Force;return}
     try{[void](Import-PortableAssembly -Path $tagLibPath -TypeName 'TagLib.File')}catch{return}
     $tagFile=$null
     try{
         $tagFile=[TagLib.File]::Create($File.FullName)
-        if($title){$tagFile.Tag.Title=$title}
-        if($artist){$performers=@($artist -split '\s*,\s*'|Where-Object{$_});if($performers.Count){$tagFile.Tag.Performers=[string[]]$performers}}
-        if($thumbnail -match '^https?://'){
+        if($embedMetadata -and $title){$tagFile.Tag.Title=$title}
+        if($embedMetadata -and $artist){$performers=@($artist -split '\s*,\s*'|Where-Object{$_});if($performers.Count){$tagFile.Tag.Performers=[string[]]$performers}}
+        if($embedArtwork -and $thumbnail -match '^https?://'){
             try{
                 $client=New-Object Net.WebClient
                 try{$bytes=$client.DownloadData($thumbnail);$contentType=[string]$client.ResponseHeaders['Content-Type']}finally{$client.Dispose()}
-                if($bytes.Count -gt 0){$picture=New-Object TagLib.Picture;$picture.Data=New-Object TagLib.ByteVector -ArgumentList (,([byte[]]$bytes));$picture.MimeType=$(if($contentType){$contentType.Split(';')[0]}else{'image/jpeg'});$picture.Type=[TagLib.PictureType]::FrontCover;$picture.Description='Capa';$tagFile.Tag.Pictures=[TagLib.IPicture[]]@($picture)}
+                if($bytes.Count -gt 0){$compatibleBytes=ConvertTo-ODTXdjArtworkBytes -Bytes ([byte[]]$bytes) -MaximumPixels 800 -JpegQuality 90;$picture=New-Object TagLib.Picture;$picture.Data=New-Object TagLib.ByteVector -ArgumentList (,([byte[]]$compatibleBytes));$picture.MimeType='image/jpeg';$picture.Type=[TagLib.PictureType]::FrontCover;$picture.Description='Capa compatível com XDJ/CDJ';$tagFile.Tag.Pictures=[TagLib.IPicture[]]@($picture)}
             }catch{}
         }
         $tagFile.Save()
@@ -112,6 +195,9 @@ function Get-DownloadFailureDetail {
     $lines=@($Text -split '[\r\n]+' | ForEach-Object {($_ -replace '\x1B\[[0-?]*[ -/]*[@-~]','').Trim()} | Where-Object {$_})
     if($Text -match '(?is)\[soundcloud(?::set)?\].*(?:HTTP\s*Error\s*404|404\s*Not\s*Found|not found)'){
         return 'O resolvedor do SoundCloud recebeu 404 ao buscar os dados. Isso pode ser link privado/expirado, playlist removida ou uma indisponibilidade/alteração temporária da API (também pode afetar playlists públicas). Para privada, copie o link secreto completo pela opção Compartilhar; para pública, confirme que abre no navegador e tente novamente mais tarde.'
+    }
+    if($Text -match '(?is)\[soundcloud(?::set)?\].*DRM\s+protected'){
+        return 'O SoundCloud protegeu o áudio desta track e não disponibilizou um arquivo que o CRIVO possa baixar. A faixa não será substituída automaticamente por outra música. Se o artista oferecer download, use o botão oficial do SoundCloud; caso contrário, adquira o arquivo por uma fonte autorizada e depois use Organizar.'
     }
     if($Text -match '(?is)\[soundcloud(?::set)?\].*(?:HTTP\s*Error\s*(?:401|403)|Unauthorized|Forbidden|private)'){
         return 'O SoundCloud recusou o acesso a esta track ou playlist. Ela pode exigir autorização, ter o download bloqueado ou usar um link privado/expirado. Se for privada, cole o link secreto completo; se abrir normalmente no navegador, tente novamente mais tarde.'
@@ -193,7 +279,9 @@ function Start-ODTDownload {
         [string]$InitialSource='',
         [string]$InitialDuration='',
         [string]$Provider='',
-        [string]$InitialThumbnail=''
+        [string]$InitialThumbnail='',
+        [bool]$EmbedArtwork=$true,
+        [bool]$EmbedMetadata=$true
     )
     if($Url -notmatch '^(https?://|ytsearch\d*:)' ){throw 'O link ou consulta de busca nao e valido.'}
     if(-not(Test-Path -LiteralPath $EnginePath -PathType Leaf)){throw "Motor de download nao encontrado: $EnginePath"}
@@ -202,7 +290,11 @@ function Start-ODTDownload {
     $arguments=New-Object Collections.Generic.List[string]
     $outputTemplate='%(uploader)s - %(title)s.%(ext)s'
     if($InitialTitle -and $InitialSource){$outputTemplate="$InitialSource - $InitialTitle.%(ext)s"}
-    foreach($value in @('--newline','--progress','--no-color','--windows-filenames','--no-playlist','--embed-metadata','--embed-thumbnail','--convert-thumbnails','jpg','--print','before_dl:ODT_META|%(title)s|%(uploader)s|%(duration_string)s|%(thumbnail)s','--print','after_move:ODT_FILE|%(filepath)s','-P',$pending,'-o',$outputTemplate)){$arguments.Add((ConvertTo-ProcessArgument $value))}
+    foreach($value in @('--newline','--progress','--no-color','--windows-filenames','--no-playlist')){$arguments.Add((ConvertTo-ProcessArgument $value))}
+    Add-ODTYtDlpRuntimeArguments -Arguments $arguments -EnginePath $EnginePath
+    if($EmbedMetadata){$arguments.Add((ConvertTo-ProcessArgument '--embed-metadata'))}
+    if($EmbedArtwork){foreach($value in @('--embed-thumbnail','--convert-thumbnails','jpg')){$arguments.Add((ConvertTo-ProcessArgument $value))}}
+    foreach($value in @('--print','before_dl:ODT_META|%(title)s|%(uploader)s|%(duration_string)s|%(thumbnail)s','--print','after_move:ODT_FILE|%(filepath)s','-P',$pending,'-o',$outputTemplate)){$arguments.Add((ConvertTo-ProcessArgument $value))}
     if($FFmpegPath){$ffmpeg=if(Test-Path -LiteralPath $FFmpegPath -PathType Leaf){Split-Path -Parent $FFmpegPath}else{$FFmpegPath};$arguments.Add((ConvertTo-ProcessArgument '--ffmpeg-location'));$arguments.Add((ConvertTo-ProcessArgument $ffmpeg))}
     # O yt-dlp interpreta 0 como VBR de alta qualidade (normalmente ~245-260 kbps).
     # Um valor explícito como 320K solicita bitrate constante e mantém o rótulo da UI fiel ao arquivo gerado.
@@ -211,7 +303,7 @@ function Start-ODTDownload {
     $process=Start-Process -FilePath $EnginePath -ArgumentList ($arguments -join ' ') -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
     $hostName=try{([Uri]$Url).Host}catch{'Busca externa'};$format=if($Quality -eq 'Original'){'Audio original'}else{"MP3 ${Quality} kbps"}
     $title=if($InitialTitle){$InitialTitle}else{'Lendo dados da faixa...'};$source=if($Provider){$Provider}elseif($InitialSource){$InitialSource}else{$hostName};$shownUrl=if($DisplayUrl){$DisplayUrl}else{$Url}
-    return [pscustomobject]@{Kind='Download';Id=$id;IsSelected=$true;Title=$title;Artist=$InitialSource;Provider=$Provider;Source=$source;Duration=$InitialDuration;Thumbnail=$InitialThumbnail;Url=$shownUrl;DownloadUrl=$Url;LockMetadata=[bool]$InitialTitle;RequestedTitle=$InitialTitle;RequestedArtist=$InitialSource;RequestedThumbnail=$InitialThumbnail;MetadataApplied=$false;Quality=$format;QualityCode=$Quality;Status='Baixando';Progress='0%';ProgressValue=0;Detail='Conectando...';Process=$process;EnginePath=$EnginePath;FFmpegPath=$FFmpegPath;StdOutPath=$stdout;StdErrPath=$stderr;StartedAt=Get-Date;FinishedAt=$null;OutputFolder=$pending;FinalPath='';FallbackAttempted=([string]$Url -match '^ytsearch\d*:');OriginalFailure=''}
+    return [pscustomobject]@{Kind='Download';Id=$id;IsSelected=$true;Title=$title;Artist=$InitialSource;Provider=$Provider;Source=$source;Duration=$InitialDuration;Thumbnail=$InitialThumbnail;Url=$shownUrl;DownloadUrl=$Url;LockMetadata=[bool]$InitialTitle;RequestedTitle=$InitialTitle;RequestedArtist=$InitialSource;RequestedThumbnail=$InitialThumbnail;EmbedArtwork=$EmbedArtwork;EmbedMetadata=$EmbedMetadata;MetadataApplied=$false;Quality=$format;QualityCode=$Quality;Status='Baixando';Progress='0%';ProgressValue=0;Detail='Conectando...';Process=$process;EnginePath=$EnginePath;FFmpegPath=$FFmpegPath;StdOutPath=$stdout;StdErrPath=$stderr;StartedAt=Get-Date;FinishedAt=$null;OutputFolder=$pending;FinalPath='';FallbackAttempted=([string]$Url -match '^ytsearch\d*:');OriginalFailure=''}
 }
 
 function Start-ODTSpotifyResolver {
@@ -220,7 +312,8 @@ function Start-ODTSpotifyResolver {
         [Parameter(Mandatory)][string]$OutputRoot,
         [Parameter(Mandatory)][string]$EnginePath,
         [string]$FFmpegPath='',
-        [ValidateSet('Original','128','192','256','320')][string]$Quality='320'
+        [ValidateSet('Original','128','192','256','320')][string]$Quality='320',
+        [ValidateRange(1,4)][int]$Threads=4
     )
     $Url=ConvertTo-ODTSpotifyCanonicalUrl -Url $Url
     if(-not(Test-Path -LiteralPath $EnginePath -PathType Leaf)){throw "Resolvedor Spotify nao encontrado: $EnginePath"}
@@ -228,10 +321,10 @@ function Start-ODTSpotifyResolver {
     $logRoot=Join-Path (Get-AppDataRoot) 'DownloadLogs';[IO.Directory]::CreateDirectory($logRoot)|Out-Null
     $id=Get-Date -Format 'yyyyMMdd-HHmmssfff';$stdout=Join-Path $logRoot "$id.spotify.out.log";$stderr=Join-Path $logRoot "$id.spotify.err.log";$saveFile=Join-Path $logRoot "$id.spotdl"
     $arguments=New-Object Collections.Generic.List[string]
-    foreach($value in @('save',$Url,'--save-file',$saveFile,'--headless','--threads','8')){$arguments.Add((ConvertTo-ProcessArgument $value))}
+    foreach($value in @('save',$Url,'--save-file',$saveFile,'--headless','--threads',[string]$Threads)){$arguments.Add((ConvertTo-ProcessArgument $value))}
     if($FFmpegPath){$arguments.Add((ConvertTo-ProcessArgument '--ffmpeg'));$arguments.Add((ConvertTo-ProcessArgument $FFmpegPath))}
-    $process=Start-Process -FilePath $EnginePath -ArgumentList ($arguments -join ' ') -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-    return [pscustomobject]@{Kind='SpotifyResolver';Id=$id;IsSelected=$true;Title='Lendo playlist do Spotify...';Source='Spotify';Duration='';Thumbnail='';Url=$Url;Quality=$(if($Quality -eq 'Original'){'Audio original'}else{"MP3 ${Quality} kbps"});QualityCode=$Quality;Status='Analisando';Progress='0%';ProgressValue=0;Detail='Separando a playlist em tracks';Process=$process;StdOutPath=$stdout;StdErrPath=$stderr;SaveFile=$saveFile;OutputFolder=$OutputRoot;StartedAt=Get-Date;TimeoutSeconds=300;FinishedAt=$null;Expanded=$false}
+    $process=Start-ODTUtf8Process -FilePath $EnginePath -Arguments ($arguments -join ' ') -StdOut $stdout -StdErr $stderr
+    return [pscustomobject]@{Kind='SpotifyResolver';Id=$id;IsSelected=$true;Title='Lendo playlist do Spotify...';Source='Spotify';Duration='';Thumbnail='';Url=$Url;Quality=$(if($Quality -eq 'Original'){'Audio original'}else{"MP3 ${Quality} kbps"});QualityCode=$Quality;Status='Analisando';Progress='0%';ProgressValue=0;Detail='Separando a playlist em tracks';Process=$process;StdOutPath=$stdout;StdErrPath=$stderr;SaveFile=$saveFile;OutputFolder=$OutputRoot;StartedAt=Get-Date;TimeoutSeconds=900;ExpectedTrackCount=0;FinishedAt=$null;Expanded=$false}
 }
 
 function Start-ODTSpotifySourceResolver {
@@ -245,7 +338,9 @@ function Start-ODTSpotifySourceResolver {
         [string]$Title='',
         [string]$Artist='',
         [string]$Duration='',
-        [string]$Thumbnail=''
+        [string]$Thumbnail='',
+        [bool]$EmbedArtwork=$true,
+        [bool]$EmbedMetadata=$true
     )
     $SpotifyUrl=ConvertTo-ODTSpotifyCanonicalUrl -Url $SpotifyUrl
     if(-not(Test-Path -LiteralPath $SpotifyEnginePath -PathType Leaf)){throw "Resolvedor Spotify não encontrado: $SpotifyEnginePath"}
@@ -256,7 +351,7 @@ function Start-ODTSpotifySourceResolver {
     foreach($value in @('url',$SpotifyUrl,'--audio','youtube-music','youtube','soundcloud','bandcamp','--headless','--threads','1','--print-errors')){$arguments.Add((ConvertTo-ProcessArgument $value))}
     if($FFmpegPath){$arguments.Add((ConvertTo-ProcessArgument '--ffmpeg'));$arguments.Add((ConvertTo-ProcessArgument $FFmpegPath))}
     $process=Start-Process -FilePath $SpotifyEnginePath -ArgumentList ($arguments -join ' ') -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-    return [pscustomobject]@{Kind='SpotifySourceResolver';Id=$id;IsSelected=$true;Title=$Title;Artist=$Artist;Provider='Spotify';Source='Spotify';Duration=$Duration;Thumbnail=$Thumbnail;Url=$SpotifyUrl;DownloadUrl=$SpotifyUrl;Quality=$(if($Quality -eq 'Original'){'Áudio original'}else{"MP3 ${Quality} kbps"});QualityCode=$Quality;Status='Buscando fonte';Progress='5%';ProgressValue=5;Detail='Procurando a versão correspondente no YouTube Music, YouTube, SoundCloud e Bandcamp';Process=$process;EnginePath=$DownloadEnginePath;FFmpegPath=$FFmpegPath;StdOutPath=$stdout;StdErrPath=$stderr;StartedAt=Get-Date;TimeoutSeconds=150;FinishedAt=$null;OutputFolder=$OutputRoot}
+    return [pscustomobject]@{Kind='SpotifySourceResolver';Id=$id;IsSelected=$true;Title=$Title;Artist=$Artist;Provider='Spotify';Source='Spotify';Duration=$Duration;Thumbnail=$Thumbnail;Url=$SpotifyUrl;DownloadUrl=$SpotifyUrl;Quality=$(if($Quality -eq 'Original'){'Áudio original'}else{"MP3 ${Quality} kbps"});QualityCode=$Quality;EmbedArtwork=$EmbedArtwork;EmbedMetadata=$EmbedMetadata;Status='Buscando fonte';Progress='5%';ProgressValue=5;Detail='Procurando a versão correspondente no YouTube Music, YouTube, SoundCloud e Bandcamp';Process=$process;EnginePath=$DownloadEnginePath;FFmpegPath=$FFmpegPath;StdOutPath=$stdout;StdErrPath=$stderr;StartedAt=Get-Date;TimeoutSeconds=150;FinishedAt=$null;OutputFolder=$OutputRoot}
 }
 
 function Complete-ODTSpotifySourceResolver {
@@ -279,9 +374,9 @@ function Complete-ODTSpotifySourceResolver {
     }
     $sourceUrl=[string]$urls[-1]
     try{
-        $download=Start-ODTDownload -Url $sourceUrl -DisplayUrl ([string]$Resolver.Url) -InitialTitle ([string]$Resolver.Title) -InitialSource ([string]$Resolver.Artist) -Provider 'Spotify → fonte correspondente' -InitialDuration ([string]$Resolver.Duration) -InitialThumbnail ([string]$Resolver.Thumbnail) -OutputRoot ([string]$Resolver.OutputFolder) -EnginePath ([string]$Resolver.EnginePath) -FFmpegPath ([string]$Resolver.FFmpegPath) -Quality ([string]$Resolver.QualityCode)
+        $download=Start-ODTDownload -Url $sourceUrl -DisplayUrl ([string]$Resolver.Url) -InitialTitle ([string]$Resolver.Title) -InitialSource ([string]$Resolver.Artist) -Provider 'Spotify → fonte correspondente' -InitialDuration ([string]$Resolver.Duration) -InitialThumbnail ([string]$Resolver.Thumbnail) -OutputRoot ([string]$Resolver.OutputFolder) -EnginePath ([string]$Resolver.EnginePath) -FFmpegPath ([string]$Resolver.FFmpegPath) -Quality ([string]$Resolver.QualityCode) -EmbedArtwork ([bool](Get-ODTObjectProperty $Resolver 'EmbedArtwork' $true)) -EmbedMetadata ([bool](Get-ODTObjectProperty $Resolver 'EmbedMetadata' $true))
         $download.IsSelected=[bool]$Resolver.IsSelected
-        $download.Detail='Fonte correspondente encontrada; iniciando download'
+        $download.Detail='Correspondência automática encontrada pelo artista e título; confira a versão depois do download'
         $download|Add-Member NoteProperty MatchedSourceUrl $sourceUrl -Force
         return $download
     }catch{
@@ -296,6 +391,7 @@ function Start-ODTPlaylistResolver {
     $logRoot=Join-Path (Get-AppDataRoot) 'DownloadLogs';[IO.Directory]::CreateDirectory($logRoot)|Out-Null;$id=Get-Date -Format 'yyyyMMdd-HHmmssfff';$stdout=Join-Path $logRoot "$id.playlist.out.log";$stderr=Join-Path $logRoot "$id.playlist.err.log"
     $resolverUrl=ConvertTo-ODTPlaylistResolverUrl -Url $Url
     $arguments=New-Object Collections.Generic.List[string];foreach($value in @('--flat-playlist','--dump-single-json','--no-warnings','--skip-download')){$arguments.Add((ConvertTo-ProcessArgument $value))};if($SingleTrack){$arguments.Add((ConvertTo-ProcessArgument '--no-playlist'))}
+    Add-ODTYtDlpRuntimeArguments -Arguments $arguments -EnginePath $EnginePath
     if($Url -match '(?i)/discover/sets/personalized-tracks'){$browser=Get-ODTSoundCloudBrowser;if($browser){$arguments.Add((ConvertTo-ProcessArgument '--cookies-from-browser'));$arguments.Add((ConvertTo-ProcessArgument $browser))}}
     $arguments.Add((ConvertTo-ProcessArgument $resolverUrl))
     $process=Start-Process -FilePath $EnginePath -ArgumentList ($arguments -join ' ') -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
@@ -334,6 +430,12 @@ function Complete-ODTPlaylistResolver {
             $Resolver.Status='Link privado';$Resolver.Progress='';$Resolver.ProgressValue=0;$Resolver.Detail='No SoundCloud, abra Compartilhar e copie o campo Link de Compartilhamento privado (o endereço contém /s-...). Depois cole esse link no CRIVO.';return @()
         }
         $failure=if([string]$Resolver.Url -match '(?i)/discover/sets/personalized-tracks'){'Não foi possível ler a playlist personalizada com a sessão local do navegador. Feche o Edge/Chrome e tente novamente; se continuar, use um link público/compartilhável do SoundCloud.'}else{Get-DownloadFailureDetail -Text $errorText -ExitCode $exitCode}
+        if($errorText -match '(?is)\[soundcloud(?::set)?\].*DRM\s+protected'){
+            # Não convertemos uma faixa protegida em busca cega: o primeiro
+            # resultado pode ser outra música. Mantemos a linha e orientamos
+            # o usuário sem interromper as demais tracks da fila.
+            $Resolver.Status='Protegida';$Resolver.Progress='';$Resolver.ProgressValue=0;$Resolver.Detail=$failure;return @()
+        }
         $fallback=New-ODTSingleTrackFallback -Resolver $Resolver -Reason $failure;if($fallback){return @($fallback)};$Resolver.Status='Falhou';$Resolver.Progress='';$Resolver.ProgressValue=0;$Resolver.Detail=$failure;return @()
     }
     try{$json=$text|ConvertFrom-Json}catch{$failure='A resposta da fonte nao pode ser interpretada.';$fallback=New-ODTSingleTrackFallback -Resolver $Resolver -Reason $failure;if($fallback){return @($fallback)};$Resolver.Status='Falhou';$Resolver.Progress='';$Resolver.ProgressValue=0;$Resolver.Detail=$failure;return @()}
@@ -345,8 +447,7 @@ function Complete-ODTPlaylistResolver {
     $isSoundCloud=[string]$Resolver.Source -match '(?i)soundcloud'
     $soundCloudMetadata=@{}
     if($isSoundCloud){$soundCloudMetadata=Get-ODTSoundCloudTrackMetadata -Ids @($entries|ForEach-Object{[string](Get-ODTObjectProperty $_ 'id' '')})}
-    $parentTitle=[string](Get-ODTObjectProperty $json 'title' '');$parentArtist=[string](Get-ODTObjectProperty $json 'album_artist' '');if(-not$parentArtist){$parentArtist=[string](Get-ODTObjectProperty $json 'uploader' '')};$parentDuration=[string](Get-ODTObjectProperty $json 'duration_string' '');$parentThumbnail=[string](Get-ODTObjectProperty $json 'thumbnail' '')
-    if(-not$parentThumbnail){$parentThumbnails=@(Get-ODTObjectProperty $json 'thumbnails' @());if(($parentThumbnails|Measure-Object).Count){$parentThumbnail=[string](Get-ODTObjectProperty $parentThumbnails[-1] 'url' '')}}
+    $parentTitle=[string](Get-ODTObjectProperty $json 'title' '');$parentArtist=[string](Get-ODTObjectProperty $json 'album_artist' '');if(-not$parentArtist){$parentArtist=[string](Get-ODTObjectProperty $json 'uploader' '')};$parentDuration=[string](Get-ODTObjectProperty $json 'duration_string' '');$parentThumbnail=Get-ODTBestThumbnailUrl -InputObject $json
     foreach($entry in $entries){
         if($null -eq $entry){continue};$index++;$trackUrl=[string](Get-ODTObjectProperty $entry 'webpage_url' '');if(-not$trackUrl){$trackUrl=[string](Get-ODTObjectProperty $entry 'url' '')};if($trackUrl -notmatch '^https?://'){continue}
         $title=[string](Get-ODTObjectProperty $entry 'title' '');$artist=[string](Get-ODTObjectProperty $entry 'uploader' '');$duration=[string](Get-ODTObjectProperty $entry 'duration_string' '');$thumbnail=[string](Get-ODTObjectProperty $entry 'thumbnail' '')
@@ -354,11 +455,11 @@ function Complete-ODTPlaylistResolver {
         if($isSoundCloud -and $entryId -and $soundCloudMetadata.ContainsKey($entryId)){
             $metadata=$soundCloudMetadata[$entryId];$title=[string]$metadata.title
             if($metadata.user){$artist=[string]$metadata.user.username}
-            $thumbnail=[string]$metadata.artwork_url
+            $thumbnail=Get-ODTBestThumbnailUrl -InputObject $metadata -Fallback ([string]$metadata.artwork_url)
             if($metadata.permalink_url){$trackUrl=[string]$metadata.permalink_url}
             if($metadata.duration){$seconds=[int][Math]::Round(([double]$metadata.duration)/1000);$duration='{0}:{1:00}' -f [int][Math]::Floor($seconds/60),($seconds%60)}
         }
-        if(-not$thumbnail){$entryThumbnails=@(Get-ODTObjectProperty $entry 'thumbnails' @());if(($entryThumbnails|Measure-Object).Count){$thumbnail=[string](Get-ODTObjectProperty $entryThumbnails[-1] 'url' '')}}
+        $thumbnail=Get-ODTBestThumbnailUrl -InputObject $entry -Fallback $thumbnail
         if($entryCount -eq 1){if(-not$title){$title=$parentTitle};if(-not$duration){$duration=$parentDuration}}
         if(-not$artist -and -not$isSoundCloud){$artist=$parentArtist}
         if(-not$thumbnail -and -not$isSoundCloud){$thumbnail=$parentThumbnail}
@@ -377,7 +478,7 @@ function Complete-ODTSpotifyResolver {
     if(-not$Resolver.Process.HasExited){
         $liveText=(Read-SharedUtf8Text -Path $Resolver.StdOutPath)+"`n"+(Read-SharedUtf8Text -Path $Resolver.StdErrPath)
         $found=[regex]::Match($liveText,'Found\s+(\d+)\s+songs?',[Text.RegularExpressions.RegexOptions]::IgnoreCase)
-        if($found.Success){$Resolver.ProgressValue=[Math]::Max([int]$Resolver.ProgressValue,55);$Resolver.Progress="$($Resolver.ProgressValue)%";$Resolver.Detail="$($found.Groups[1].Value) tracks encontradas; carregando dados e capas"}
+        if($found.Success){$expected=[int]$found.Groups[1].Value;$Resolver.ExpectedTrackCount=$expected;$Resolver.TimeoutSeconds=[Math]::Min(1800,[Math]::Max(900,180+($expected*3)));$Resolver.ProgressValue=[Math]::Max([int]$Resolver.ProgressValue,55);$Resolver.Progress="$($Resolver.ProgressValue)%";$Resolver.Detail="$expected tracks encontradas; carregando dados e capas"}
         elseif($liveText -match 'Processing query'){$Resolver.Detail='Consultando o Spotify…'}
         $savedSignal=($liveText -match '(?i)Saved\s+\d+\s+songs?\s+to') -and (Test-Path -LiteralPath $Resolver.SaveFile -PathType Leaf)
         if(-not$savedSignal){return @()}
@@ -387,9 +488,9 @@ function Complete-ODTSpotifyResolver {
         try{$Resolver.Process.Kill();$Resolver.Process.WaitForExit()}catch{}
     }
     $Resolver.Process.WaitForExit();$Resolver.FinishedAt=Get-Date;$text=(Read-SharedUtf8Text -Path $Resolver.StdOutPath)+"`n"+(Read-SharedUtf8Text -Path $Resolver.StdErrPath);$exitCode=[int]$Resolver.Process.ExitCode
-    $savedOk=(Test-Path -LiteralPath $Resolver.SaveFile -PathType Leaf) -and ($exitCode -eq 0 -or $savedSignal -or $text -match '(?i)Saved\s+\d+\s+songs?\s+to')
+    $savedOk=Test-Path -LiteralPath $Resolver.SaveFile -PathType Leaf
     if(-not$savedOk){$Resolver.Status='Falhou';$Resolver.Progress='';$Resolver.ProgressValue=0;$Resolver.Detail=Get-DownloadFailureDetail -Text $text -ExitCode $exitCode;return @()}
-    try{$parsedSongs=Get-Content -LiteralPath $Resolver.SaveFile -Raw -Encoding UTF8|ConvertFrom-Json;$songs=New-Object Collections.Generic.List[object];foreach($parsedSong in $parsedSongs){$songs.Add($parsedSong)}}catch{$Resolver.Status='Falhou';$Resolver.Progress='';$Resolver.ProgressValue=0;$Resolver.Detail='A lista do Spotify nao pode ser interpretada.';return @()}
+    try{$parsedSongs=Get-Content -LiteralPath $Resolver.SaveFile -Raw -Encoding UTF8|ConvertFrom-Json;$songs=New-Object Collections.Generic.List[object];foreach($parsedSong in $parsedSongs){if($null-ne$parsedSong){$songs.Add($parsedSong)}}}catch{$Resolver.Status='Falhou';$Resolver.Progress='';$Resolver.ProgressValue=0;$Resolver.Detail='A lista do Spotify não pôde ser interpretada.';return @()}
     $items=New-Object Collections.Generic.List[object]
     foreach($song in $songs){
         if($null -eq $song){continue};$artist=[string](Get-ODTObjectProperty $song 'artist' '');if(-not$artist){$artist=@(Get-ODTObjectProperty $song 'artists' @())-join ', '};$title=[string](Get-ODTObjectProperty $song 'name' '');if(-not$title){continue}
@@ -398,7 +499,13 @@ function Complete-ODTSpotifyResolver {
         $items.Add([pscustomobject]@{Kind='TrackRequest';IsSelected=$true;Title=$title;Artist=$artist;Source='Spotify';Duration=$duration;Thumbnail=$thumbnail;Url=$songUrl;DownloadUrl=$songUrl;SpotifySourceUrl=$songUrl;Quality=$Resolver.Quality;QualityCode=$Resolver.QualityCode;Status='Pronto';Progress='';ProgressValue=0;Detail='Ao baixar, o CRIVO procurará uma fonte correspondente';Process=$null;OutputFolder=$Resolver.OutputFolder})
     }
     if(-not$items.Count){$Resolver.Status='Falhou';$Resolver.Progress='';$Resolver.ProgressValue=0;$Resolver.Detail='O Spotify não retornou nenhuma track utilizável.';return @()}
-    $Resolver.Status='Expandida';$Resolver.Progress='100%';$Resolver.ProgressValue=100;$Resolver.Detail="$($items.Count) tracks adicionadas a fila";$Resolver.Expanded=$true
+    $expected=[int](Get-ODTObjectProperty $Resolver 'ExpectedTrackCount' 0)
+    if(-not$expected){$match=[regex]::Match($text,'Found\s+(\d+)\s+songs?',[Text.RegularExpressions.RegexOptions]::IgnoreCase);if($match.Success){$expected=[int]$match.Groups[1].Value}}
+    $partial=$expected -gt 0 -and $items.Count -lt $expected
+    $Resolver.Status='Expandida';$Resolver.Progress='100%';$Resolver.ProgressValue=100
+    $Resolver.Detail=if($partial){"$($items.Count) de $expected tracks carregadas. Cole a playlist novamente para tentar buscar as restantes."}else{"$($items.Count) tracks adicionadas à fila"}
+    if($partial){foreach($item in $items){$item.Detail="Playlist parcialmente carregada: $($items.Count) de $expected • pronta para baixar";$item|Add-Member NoteProperty PlaylistPartial $true -Force;$item|Add-Member NoteProperty PlaylistExpected $expected -Force}}
+    $Resolver|Add-Member NoteProperty Partial $partial -Force;$Resolver.Expanded=$true
     return $items.ToArray()
 }
 
@@ -439,7 +546,7 @@ function Get-ODTDownloadProgress {
                 if($query -and $query -ne 'audio'){
                     $provider=[string](Get-ODTObjectProperty $Download 'Provider' '')
                     $ffmpeg=[string](Get-ODTObjectProperty $Download 'FFmpegPath' '')
-                    $retry=Start-ODTDownload -Url ("ytsearch1:$query") -DisplayUrl ([string]$Download.Url) -InitialTitle $fallbackTitle -InitialSource $artist -Provider $provider -InitialDuration ([string]$Download.Duration) -InitialThumbnail ([string]$Download.Thumbnail) -OutputRoot ([string]$Download.OutputFolder) -EnginePath $engine -FFmpegPath $ffmpeg -Quality ([string]$Download.QualityCode)
+                    $retry=Start-ODTDownload -Url ("ytsearch1:$query") -DisplayUrl ([string]$Download.Url) -InitialTitle $fallbackTitle -InitialSource $artist -Provider $provider -InitialDuration ([string]$Download.Duration) -InitialThumbnail ([string]$Download.Thumbnail) -OutputRoot ([string]$Download.OutputFolder) -EnginePath $engine -FFmpegPath $ffmpeg -Quality ([string]$Download.QualityCode) -EmbedArtwork ([bool](Get-ODTObjectProperty $Download 'EmbedArtwork' $true)) -EmbedMetadata ([bool](Get-ODTObjectProperty $Download 'EmbedMetadata' $true))
                     foreach($name in @('Process','StdOutPath','StdErrPath','StartedAt','FinishedAt','DownloadUrl','FinalPath','Progress','ProgressValue')){$Download.$name=$retry.$name}
                     $Download.FallbackAttempted=$true;$Download.OriginalFailure=$failure;$Download.Status='Baixando';$Download.Detail='Fonte original indisponível; buscando uma alternativa pelo artista e título'
                     return $Download
@@ -454,4 +561,4 @@ function Get-ODTDownloadProgress {
     $Download.Progress=$progress;$Download.ProgressValue=$progressValue;return $Download
 }
 
-Export-ModuleMember -Function Start-ODTDownload,Get-ODTDownloadProgress,Start-ODTSpotifyResolver,Complete-ODTSpotifyResolver,Start-ODTSpotifySourceResolver,Complete-ODTSpotifySourceResolver,Start-ODTPlaylistResolver,Complete-ODTPlaylistResolver,ConvertTo-ODTSpotifyCanonicalUrl,Confirm-ODTDownloadedFile
+Export-ModuleMember -Function Start-ODTDownload,Get-ODTDownloadProgress,Start-ODTSpotifyResolver,Complete-ODTSpotifyResolver,Start-ODTSpotifySourceResolver,Complete-ODTSpotifySourceResolver,Start-ODTPlaylistResolver,Complete-ODTPlaylistResolver,ConvertTo-ODTSpotifyCanonicalUrl,Confirm-ODTDownloadedFile,ConvertTo-ODTXdjArtworkBytes

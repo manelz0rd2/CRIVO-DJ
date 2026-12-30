@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param(
     [switch]$ValidateOnly,
+    [switch]$ValidateStartup,
     [string]$ValidationSource,
     [string]$DownloadValidationFile,
     [switch]$MarketingScreenshots,
@@ -19,6 +20,51 @@ if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') {
 }
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
+$script:StartupSplash=$null;$script:StartupSplashProgress=$null;$script:StartupSplashStatus=$null;$script:StartupSplashWatch=[Diagnostics.Stopwatch]::StartNew()
+function Pump-StartupSplash {
+    if(-not$script:StartupSplash){return}
+    $frame=New-Object Windows.Threading.DispatcherFrame
+    [Windows.Threading.Dispatcher]::CurrentDispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::Background,[Windows.Threading.DispatcherOperationCallback]{param($f)$f.Continue=$false;return $null},$frame)|Out-Null
+    [Windows.Threading.Dispatcher]::PushFrame($frame)
+}
+function Set-StartupSplash {
+    param([int]$Percent,[string]$Message)
+    if(-not$script:StartupSplash){return};$script:StartupSplashProgress.Value=[Math]::Max(0,[Math]::Min(100,$Percent));$script:StartupSplashStatus.Text=$Message;Pump-StartupSplash
+}
+function Open-StartupSplash {
+    if($ValidateOnly -or $MarketingScreenshots){return}
+    [xml]$splashXaml=@'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Width="700" Height="410" WindowStartupLocation="CenterScreen" WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="True" Background="#171613" FontFamily="Segoe UI">
+  <Border BorderBrush="#050505" BorderThickness="1" Background="#B4B0A8">
+    <Grid><Grid.RowDefinitions><RowDefinition Height="10"/><RowDefinition Height="*"/><RowDefinition Height="92"/></Grid.RowDefinitions>
+      <Border Background="#171613"/>
+      <Grid Grid.Row="1" Margin="42,30,42,16"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <StackPanel><TextBlock Text="CRIVO DJ" Foreground="#171613" FontSize="46" FontWeight="Black"/><TextBlock Text="por MANELZ0RD" Foreground="#45413B" FontSize="13" FontWeight="SemiBold" Margin="3,-3,0,0"/></StackPanel>
+        <TextBlock Grid.Row="1" Text="DA PESQUISA AO REKORDBOX, COM AUDITORIA E FERRAMENTAS" Foreground="#171613" FontSize="12" FontWeight="Bold" Margin="3,18,0,0"/>
+        <UniformGrid Grid.Row="2" Columns="5" Margin="0,30,0,0">
+          <StackPanel><TextBlock Text="C" FontSize="28" FontWeight="Black"/><TextBlock Text="CURADORIA" FontSize="9" FontWeight="Bold"/></StackPanel>
+          <StackPanel><TextBlock Text="R" FontSize="28" FontWeight="Black"/><TextBlock Text="REVISÃO" FontSize="9" FontWeight="Bold"/></StackPanel>
+          <StackPanel><TextBlock Text="I" FontSize="28" FontWeight="Black"/><TextBlock Text="IDENTIFICAÇÃO" FontSize="9" FontWeight="Bold"/></StackPanel>
+          <StackPanel><TextBlock Text="V" FontSize="28" FontWeight="Black"/><TextBlock Text="VALIDAÇÃO" FontSize="9" FontWeight="Bold"/></StackPanel>
+          <StackPanel><TextBlock Text="O" FontSize="28" FontWeight="Black"/><TextBlock Text="ORGANIZAÇÃO" FontSize="9" FontWeight="Bold"/></StackPanel>
+        </UniformGrid>
+      </Grid>
+      <Border Grid.Row="2" Background="#171613" Padding="42,17"><StackPanel><TextBlock x:Name="SplashStatus" Text="INICIANDO O CRIVO DJ" Foreground="#F2F0EA" FontSize="10" FontWeight="Bold"/><ProgressBar x:Name="SplashProgress" Height="9" Minimum="0" Maximum="100" Value="5" Margin="0,11,0,0" Background="#5F5B55" Foreground="#F2F0EA"/></StackPanel></Border>
+    </Grid>
+  </Border>
+</Window>
+'@
+    $reader=New-Object Xml.XmlNodeReader $splashXaml;$script:StartupSplash=[Windows.Markup.XamlReader]::Load($reader);$script:StartupSplashProgress=$script:StartupSplash.FindName('SplashProgress');$script:StartupSplashStatus=$script:StartupSplash.FindName('SplashStatus');$script:StartupSplash.Show();Pump-StartupSplash
+}
+function Close-StartupSplash {
+    if(-not$script:StartupSplash){return};Set-StartupSplash 100 'PRONTO'
+    $minimumMs=3200;$remaining=$minimumMs-$script:StartupSplashWatch.ElapsedMilliseconds
+    while($remaining-gt 0){Start-Sleep -Milliseconds ([Math]::Min(50,$remaining));Pump-StartupSplash;$remaining=$minimumMs-$script:StartupSplashWatch.ElapsedMilliseconds}
+    $script:StartupSplash.Close();$script:StartupSplash=$null
+}
+Open-StartupSplash
+Set-StartupSplash 12 'PREPARANDO A INTERFACE'
+if($ValidateStartup){Set-StartupSplash 55 'VALIDANDO O CARREGAMENTO';Close-StartupSplash;Write-Output 'STARTUP SPLASH OK';exit 0}
 if (-not ('OdtTaskbarIdentity' -as [type])) {
     Add-Type @'
 using System;
@@ -41,6 +87,7 @@ public static class OdtTaskbarIdentity {
 '@
 }
 [void][OdtTaskbarIdentity]::SetCurrentProcessExplicitAppUserModelID('CRIVO.DJ')
+Set-StartupSplash 24 'CARREGANDO RECURSOS DO WINDOWS'
 if (-not ('OdtFolderPicker' -as [type])) {
     Add-Type @'
 using System;
@@ -137,12 +184,14 @@ public static class OdtFolderPicker {
 }
 '@
 }
-foreach ($module in @('Common','Metadata','Scanner','Duplicates','History','Organizer','Enrichment','Inbox','Downloader','Rekordbox','UsbHealth','EquipmentCompatibility','UsbBackup','UsbRecovery')) {
+foreach ($module in @('Common','Metadata','Scanner','Duplicates','History','Organizer','Enrichment','Inbox','Downloader','Rekordbox','UsbHealth','EquipmentCompatibility','UsbBackup','UsbRecovery','Discovery','TrackState')) {
     Import-Module (Join-Path $AppRoot "Modules\$module.psm1") -Force
 }
+Set-StartupSplash 48 'CARREGANDO DOWNLOADS, AUDITORIA E FERRAMENTAS USB'
 Import-Module (Join-Path $AppRoot 'Modules\Common.psm1') -Force
 
-$script:AppVersion = '0.9.9'
+$script:AppVersion = '0.11.0-beta.3'
+$script:TrackRegistryPath = Join-Path (Get-AppDataRoot) 'Track state\tracks.json'
 $DefaultSettingsPath = Join-Path $AppRoot 'Config\settings.json'
 $SettingsPath = Join-Path (Get-AppDataRoot) 'Config\settings.json'
 if(-not(Test-Path -LiteralPath $SettingsPath -PathType Leaf)){
@@ -153,13 +202,24 @@ $script:Settings = Read-JsonFile -Path $SettingsPath
 if(-not$script:Settings){throw "A configuração do CRIVO DJ está ausente ou inválida: $SettingsPath"}
 if($script:Settings.PSObject.Properties['UnknownValues']){$script:Settings.UnknownValues.Genre='Gênero faltante'}
 if($script:Settings.PSObject.Properties['GenreFallbackPriority']){$script:Settings.GenreFallbackPriority=@($script:Settings.GenreFallbackPriority|ForEach-Object{if($_ -eq '_PENDENTE'){'MissingGenre'}else{$_}})}
+foreach($qualityDefault in @(@('Profile','Balanced'),@('CriticalMp3Bitrate',128),@('ReviewMp3Bitrate',192),@('PreferredMp3Bitrate',256),@('CriticalSampleRate',32000),@('ReviewSampleRate',44100))){if(-not$script:Settings.Quality.PSObject.Properties[$qualityDefault[0]]){$script:Settings.Quality|Add-Member NoteProperty $qualityDefault[0] $qualityDefault[1]}}
+$script:Settings.Quality.MinimumMp3Bitrate=192;$script:Settings.Quality.MinimumSampleRate=44100
+if(-not$script:Settings.Acquisition.PSObject.Properties['EmbedArtwork']){$script:Settings.Acquisition|Add-Member NoteProperty EmbedArtwork $true}
+if(-not$script:Settings.Acquisition.PSObject.Properties['EmbedMetadata']){$script:Settings.Acquisition|Add-Member NoteProperty EmbedMetadata $true}
+if(-not$script:Settings.Acquisition.PSObject.Properties['ConcurrentDownloads']){$script:Settings.Acquisition|Add-Member NoteProperty ConcurrentDownloads 2}
+if(-not$script:Settings.Acquisition.PSObject.Properties['SpotifyResolverThreads']){$script:Settings.Acquisition|Add-Member NoteProperty SpotifyResolverThreads 4}elseif([int]$script:Settings.Acquisition.SpotifyResolverThreads -eq 2){$script:Settings.Acquisition.SpotifyResolverThreads=4}
+if(-not$script:Settings.PSObject.Properties['AuditIgnoredPaths']){$script:Settings|Add-Member NoteProperty AuditIgnoredPaths @()}
+if(-not$script:Settings.PSObject.Properties['OrganizerProfiles']){$script:Settings|Add-Member NoteProperty OrganizerProfiles @()}
 Write-JsonFile -Path $SettingsPath -Value $script:Settings
+Set-StartupSplash 62 'CONFERINDO CONFIGURAÇÕES'
 $script:Tracks = @()
 $script:Plan = $null
 $script:DuplicatePaths = @{}
 $script:DestinationChosen = $false
 $script:WatchSnapshot = @{}
 $script:RekordboxLibrary = $null
+$script:RekordboxOrganizerLibrary = $null
+$script:RekordboxOrganizerRows = New-Object Collections.ObjectModel.ObservableCollection[object]
 $script:RekordboxAudit = $null
 $script:RekordboxLibraryAudit = $null
 $script:RekordboxUsbAudit = $null
@@ -170,6 +230,10 @@ $script:UsbRecoveryPlan = $null
 $script:UsbCompatibilityReport = $null
 $script:UsbBackupPlan = $null
 $script:DownloadQueue = New-Object Collections.ObjectModel.ObservableCollection[object]
+$script:LastDownloadSessionSignature = ''
+$script:DiscoveryResults = New-Object Collections.ObjectModel.ObservableCollection[object]
+$script:DiscoveryFollowed = New-Object Collections.ObjectModel.ObservableCollection[object]
+$script:DiscoveryPlaying = $null
 $script:DownloadFolderTrackCount = 0
 $script:DownloadStartRequested = $false
 $script:CustomPlaylistName = 'CRIVO DJ — Organizado'
@@ -177,6 +241,7 @@ $script:CustomPlaylistName = 'CRIVO DJ — Organizado'
 [xml]$xaml = Get-Content -LiteralPath (Join-Path $AppRoot 'UI\MainWindow.xaml') -Raw -Encoding UTF8
 $reader = New-Object System.Xml.XmlNodeReader $xaml
 $window = [Windows.Markup.XamlReader]::Load($reader)
+Set-StartupSplash 76 'MONTANDO AS INTERFACES'
 $iconPath = Join-Path $AppRoot 'Assets\CRIVO-DJ.png'
 if (Test-Path -LiteralPath $iconPath) {
     try {
@@ -192,19 +257,21 @@ if (Test-Path -LiteralPath $iconPath) {
 
 $controlNames = @(
     'TitleBar','MinimizeButton','CloseButton','MainTabs',
-    'SourceText','ChooseFolderButton','OrganizerOptionsScroll','ConfigPanel','ModeDate','ModeGenre','ModeDateGenre','ModeGenreBpm',
+    'DiscoveryModeTabs','DiscoverySourcesButton','DiscoveryQueryText','DiscoveryQueryHint','DiscoverySearchButton','DiscoveryContextCombo','DiscoveryDepthCombo','DiscoveryVocalCombo','DiscoveryPeriodCombo','DiscoveryResultsGrid','DiscoveryStatusText','DiscoveryProgress','DiscoveryPreviewButton','DiscoverySendToDownloadButton','DiscoveryPlayer','DiscoveryDigQueryText','DiscoveryDigButton','DigSimilarRadio','DigLabelsRadio','DigDjsRadio','DigUndergroundRadio','DiscoveryFollowGrid',
+    'OrganizerModeTabs','SourceText','ChooseFolderButton','OrganizerOptionsScroll','ConfigPanel','OrganizerProfileCombo','SaveOrganizerProfileButton','ModeDate','ModeGenre','ModeDateGenre','ModeGenreBpm',
     'DestinationSame','DestinationOther',
     'FolderPatternText','CustomizeFolderCheck','TemplateVariablesButton','RenameFilesCheck','DetectDuplicatesCheck','OnlyAudioCheck','CreateReportCheck','CreateRestoreCheck',
     'DestinationText','ChooseDestinationButton','ActionCombo','ConflictCombo','DateSourceCombo','DuplicateLevelCombo','MissingPolicyCombo','WatchFolderCheck','SendRekordboxCheck','PlaylistNameFromFolderRadio','PlaylistNameCustomRadio','OrganizerPlaylistNameText','RekordboxExeText','ChooseRekordboxExeButton',
     'RulesButton','DryRunButton','FavoritesButton','DashboardButton2','ExportConfigButton','ImportConfigButton','EnrichMetadataButton','InboxButton','ImportInboxButton','DownloadStatusText','ImportRekordboxButton','ExportRekordboxButton','SystemCheckButton','ExportDiagnosticButton','EnvironmentStatusText',
-    'DownloadDropPanel','DownloadUrlText','AddDownloadLinkButton','DownloadDestinationText','ChooseDownloadDestinationButton','StartDownloadButton','RemoveDownloadButton','ClearDownloadsButton','DownloadQueueGrid',
-    'RekordboxXmlText','ChooseRekordboxXmlButton','AuditRekordboxButton','RekordboxSummaryText','RekordboxAuditGrid','ExportRekordboxAuditButton','EditAuditMetadataButton','ReviewAuditButton',
+    'DownloadDropPanel','DownloadUrlText','AddDownloadLinkButton','DownloadDestinationText','ChooseDownloadDestinationButton','DownloadSettingsButton','StartDownloadButton','RemoveDownloadButton','ClearDownloadsButton','DownloadQueueGrid',
+    'RekordboxXmlText','ChooseRekordboxXmlButton','AuditRekordboxButton','RekordboxSummaryText','RekordboxAuditGrid','ExportRekordboxAuditButton','EditAuditMetadataButton','AuditIgnoreButton','PrepareSetButton','ReviewAuditButton',
     'AuditLibraryModeButton','AuditUsbModeButton','AuditLibrarySourcePanel','AuditUsbSourcePanel','AuditUsbPathText','ChooseAuditUsbButton','AuditUsbButton','AuditReadOnlyText',
-    'AuditCollectionCount','AuditMissingCount','AuditQualityCount','AuditDataCount','AuditDuplicateCount','AuditTotalLabel','AuditMissingLabel','AuditQualityLabel','AuditDataLabel','AuditDuplicateLabel','AuditSearchText','AuditFilterCombo',
-    'ToolkitRoot','ToolkitSubTabs','ToolkitUsbPathText','ToolkitChooseUsbButton','ToolkitScanUsbButton','ToolkitProblemCount','ToolkitAttentionCount','ToolkitUnknownCount','ToolkitOverallText','ToolkitChecksGrid','ToolkitLimitText','ToolkitExportButton','ToolkitFirstAidButton',
+    'AuditCollectionCount','AuditMissingCount','AuditQualityCount','AuditDataCount','AuditDuplicateCount','AuditTotalLabel','AuditMissingLabel','AuditQualityLabel','AuditDataLabel','AuditDuplicateLabel','AuditSearchText','AuditFilterCombo','AuditQualityProfileButton',
+    'ToolkitRoot','ToolkitSubTabs','ToolkitUsbPathText','ToolkitChooseUsbButton','ToolkitUsbHistoryButton','ToolkitScanUsbButton','ToolkitDeviceSummaryText','ToolkitProblemCount','ToolkitAttentionCount','ToolkitUnknownCount','ToolkitOverallText','ToolkitChecksGrid','ToolkitLimitText','ToolkitFullReadButton','ToolkitExportButton','ToolkitFirstAidButton',
     'EquipmentProfileCombo','ToolkitCompatibilityButton','ToolkitCompatibilityStatus','CompatibilityChecksGrid','CompatibilitySourceText','ToolkitOpenEquipmentSourceButton',
     'ToolkitBackupDestinationText','ToolkitChooseBackupDestinationButton','ToolkitBackupSummaryText','ToolkitBackupResultText','ToolkitCreateBackupButton','ToolkitRecoveryStatusText',
     'TotalCount','ReadyCount','NoGenreCount','DuplicateCount','GenreCounter1','GenreCounter2','GenreCounter3','GenreLabel1','GenreLabel2','GenreLabel3','SearchText','OrganizerListFilterCombo','PreviewGrid','PlanSummary','Progress','EditTrackMetadataButton',
+    'RekordboxOrganizerDatabaseText','ChooseRekordboxOrganizerDatabaseButton','ScanRekordboxOrganizerButton','RekordboxOrganizerSourceCombo','RekordboxOrganizerModeCombo','RekordboxDateSourceCombo','RekordboxBpmPlaylistPrefixText','RekordboxIncludeUnanalyzedCheck','RekordboxOrganizerTotalCount','RekordboxOrganizerAnalyzedCount','RekordboxOrganizerMissingCount','RekordboxOrganizerSearchText','RekordboxOrganizerFilterCombo','RekordboxOrganizerGrid','RekordboxOrganizerStatusText','RekordboxOrganizerProgress','CreateRekordboxBpmPlaylistsButton',
     'ApplyButton','SupportCrivoButton','UndoButton','OpenHistoryButton','StatusText'
 )
 foreach ($name in $controlNames) { Set-Variable -Name $name -Value $window.FindName($name) -Scope Script }
@@ -351,6 +418,121 @@ function Select-Folder {
 
 function Save-Settings { Write-JsonFile -Path $SettingsPath -Value $script:Settings }
 
+function Show-CrivoTextInput {
+    param([string]$Title,[string]$Prompt,[string]$Initial='')
+    [xml]$xaml=@'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Width="520" Height="230" WindowStartupLocation="CenterOwner" WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" Background="#171613" FontFamily="Segoe UI"><Border BorderBrush="#171613" BorderThickness="1" Background="#D5D1C8"><Grid><Grid.RowDefinitions><RowDefinition Height="46"/><RowDefinition Height="*"/><RowDefinition Height="62"/></Grid.RowDefinitions><Border Background="#171613" Padding="16,0"><TextBlock x:Name="TitleText" Foreground="#F2F0EA" FontWeight="Bold" VerticalAlignment="Center"/></Border><StackPanel Grid.Row="1" Margin="18,16"><TextBlock x:Name="PromptText" Foreground="#171613" TextWrapping="Wrap" Margin="0,0,0,9"/><TextBox x:Name="ValueText" Height="34" Padding="8,6"/></StackPanel><StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="14"><Button x:Name="CancelButton" Content="CANCELAR" Width="110" Margin="0,0,8,0"/><Button x:Name="OkButton" Content="SALVAR" Width="110" Background="#171613" Foreground="#F2F0EA" FontWeight="Bold"/></StackPanel></Grid></Border></Window>
+'@
+    $reader=New-Object Xml.XmlNodeReader $xaml;$dialog=[Windows.Markup.XamlReader]::Load($reader);$dialog.Owner=$window;$dialog.FindName('TitleText').Text=$Title.ToUpperInvariant();$dialog.FindName('PromptText').Text=$Prompt;$box=$dialog.FindName('ValueText');$box.Text=$Initial
+    $dialog.FindName('CancelButton').Add_Click({$dialog.DialogResult=$false;$dialog.Close()});$dialog.FindName('OkButton').Add_Click({if(-not[string]::IsNullOrWhiteSpace($box.Text)){$dialog.DialogResult=$true;$dialog.Close()}})
+    if($dialog.ShowDialog()){return $box.Text.Trim()};return ''
+}
+
+function Refresh-OrganizerProfiles {
+    $script:LoadingOrganizerProfiles=$true
+    try{$OrganizerProfileCombo.ItemsSource=@([pscustomobject]@{Name='Escolha um perfil';Builtin=$true})+@($script:Settings.OrganizerProfiles);$OrganizerProfileCombo.SelectedIndex=0}finally{$script:LoadingOrganizerProfiles=$false}
+}
+
+function Save-CurrentOrganizerProfile {
+    $name=Show-CrivoTextInput -Title 'Salvar perfil' -Prompt 'Dê um nome fácil de reconhecer, como Warm-up House ou Organização mensal.';if(-not$name){return}
+    $mode=if($ModeDate.IsChecked){'Date'}elseif($ModeGenre.IsChecked){'Genre'}else{'DateGenre'}
+    $profile=[pscustomobject]@{Name=$name;Mode=$mode;Template=[string]$FolderPatternText.Text;Customized=[bool]$CustomizeFolderCheck.IsChecked;Action=Get-SelectedTag $ActionCombo;Conflict=Get-SelectedTag $ConflictCombo;DateSource=Get-SelectedTag $DateSourceCombo;DuplicateLevel=Get-SelectedTag $DuplicateLevelCombo;MissingPolicy=Get-SelectedTag $MissingPolicyCombo;Rename=[bool]$RenameFilesCheck.IsChecked;DetectDuplicates=[bool]$DetectDuplicatesCheck.IsChecked;OnlyAudio=[bool]$OnlyAudioCheck.IsChecked;CreateReport=[bool]$CreateReportCheck.IsChecked;CreateRestore=[bool]$CreateRestoreCheck.IsChecked;SendRekordbox=[bool]$SendRekordboxCheck.IsChecked}
+    $profiles=@($script:Settings.OrganizerProfiles|Where-Object{[string]$_.Name-ne$name})+$profile;$script:Settings.OrganizerProfiles=$profiles;Save-Settings;Refresh-OrganizerProfiles
+    foreach($item in $OrganizerProfileCombo.Items){if([string]$item.Name-eq$name){$OrganizerProfileCombo.SelectedItem=$item;break}}
+    Show-Message "Perfil '$name' salvo. Ele guarda as escolhas de organização, não os caminhos pessoais das pastas." 'Perfil salvo'
+}
+
+function Apply-OrganizerProfile {
+    if($script:LoadingOrganizerProfiles -or -not$OrganizerProfileCombo.SelectedItem -or $OrganizerProfileCombo.SelectedIndex-eq0){return};$profile=$OrganizerProfileCombo.SelectedItem
+    switch([string]$profile.Mode){'Date'{$ModeDate.IsChecked=$true};'Genre'{$ModeGenre.IsChecked=$true};default{$ModeDateGenre.IsChecked=$true}}
+    $CustomizeFolderCheck.IsChecked=[bool]$profile.Customized;Sync-FolderPattern;if($profile.Customized){$FolderPatternText.Text=[string]$profile.Template}
+    Select-ComboTag $ActionCombo ([string]$profile.Action);Select-ComboTag $ConflictCombo ([string]$profile.Conflict);Select-ComboTag $DateSourceCombo ([string]$profile.DateSource);Select-ComboTag $DuplicateLevelCombo ([string]$profile.DuplicateLevel);Select-ComboTag $MissingPolicyCombo ([string]$profile.MissingPolicy)
+    $RenameFilesCheck.IsChecked=[bool]$profile.Rename;$DetectDuplicatesCheck.IsChecked=[bool]$profile.DetectDuplicates;$OnlyAudioCheck.IsChecked=[bool]$profile.OnlyAudio;$CreateReportCheck.IsChecked=[bool]$profile.CreateReport;$CreateRestoreCheck.IsChecked=[bool]$profile.CreateRestore;$SendRekordboxCheck.IsChecked=[bool]$profile.SendRekordbox;Sync-OrganizerPlaylistName;Invalidate-Plan
+}
+
+function Show-AuditQualityProfileDialog {
+    [xml]$qualityXaml=@'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Width="620" Height="520" WindowStartupLocation="CenterOwner" WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" Background="#171613" FontFamily="Segoe UI" Foreground="#171613">
+  <Border BorderBrush="#171613" BorderThickness="1" Background="#D5D1C8">
+    <Grid><Grid.RowDefinitions><RowDefinition Height="46"/><RowDefinition Height="*"/><RowDefinition Height="64"/></Grid.RowDefinitions>
+      <Border Background="#171613" Padding="16,0"><TextBlock Text="PADRÃO DE QUALIDADE" Foreground="#F2F0EA" FontWeight="Bold" FontSize="12" VerticalAlignment="Center"/></Border>
+      <StackPanel Grid.Row="1" Margin="22,18">
+        <TextBlock Text="QUANDO O CRIVO DEVE PEDIR SUA REVISÃO?" FontSize="17" FontWeight="Bold"/>
+        <TextBlock Text="O bitrate ajuda na triagem, mas não prova sozinho a qualidade que você ouve. Arquivos sem perda, como WAV, AIFF e FLAC, não são julgados como MP3." Foreground="#57534C" FontSize="11" Margin="0,4,0,16" TextWrapping="Wrap"/>
+        <Border Background="#E5E2DA" BorderBrush="#969188" BorderThickness="1" Padding="14,12" Margin="0,0,0,8">
+          <StackPanel><RadioButton x:Name="TolerantRadio" Content="TOLERANTE" GroupName="Profile" FontWeight="Bold"/><TextBlock Text="Pede revisão abaixo de 128 kbps. Bom para acervos antigos ou com fontes variadas." Foreground="#57534C" FontSize="10" Margin="22,4,0,0" TextWrapping="Wrap"/></StackPanel>
+        </Border>
+        <Border Background="#E5E2DA" BorderBrush="#171613" BorderThickness="2" Padding="14,12" Margin="0,0,0,8">
+          <StackPanel><RadioButton x:Name="BalancedRadio" Content="EQUILIBRADO — RECOMENDADO" GroupName="Profile" FontWeight="Bold"/><TextBlock Text="Pede revisão abaixo de 192 kbps e apenas informa quando a track está abaixo da preferência de 256 kbps." Foreground="#57534C" FontSize="10" Margin="22,4,0,0" TextWrapping="Wrap"/></StackPanel>
+        </Border>
+        <Border Background="#E5E2DA" BorderBrush="#969188" BorderThickness="1" Padding="14,12">
+          <StackPanel><RadioButton x:Name="DemandingRadio" Content="EXIGENTE" GroupName="Profile" FontWeight="Bold"/><TextBlock Text="Pede revisão abaixo de 256 kbps e informa o que estiver abaixo da preferência de 320 kbps." Foreground="#57534C" FontSize="10" Margin="22,4,0,0" TextWrapping="Wrap"/></StackPanel>
+        </Border>
+        <TextBlock Text="Abaixo de 128 kbps continua aparecendo como problema em qualquer padrão. O CRIVO não apaga nem converte nenhuma track durante a auditoria." Foreground="#6F4E00" FontSize="10" FontWeight="SemiBold" Margin="0,14,0,0" TextWrapping="Wrap"/>
+      </StackPanel>
+      <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="14">
+        <Button x:Name="CancelButton" Content="CANCELAR" Width="112" Height="36" Margin="0,0,8,0" Background="#C5C1B8" Foreground="#171613" BorderBrush="#6F6A62"/>
+        <Button x:Name="SaveButton" Content="SALVAR PADRÃO" Width="142" Height="36" Background="#171613" Foreground="#F2F0EA" BorderBrush="#24221F" FontWeight="Bold"/>
+      </StackPanel>
+    </Grid>
+  </Border>
+</Window>
+'@
+    $reader=New-Object Xml.XmlNodeReader $qualityXaml;$dialog=[Windows.Markup.XamlReader]::Load($reader);$dialog.Owner=$window
+    $tolerant=$dialog.FindName('TolerantRadio');$balanced=$dialog.FindName('BalancedRadio');$demanding=$dialog.FindName('DemandingRadio')
+    switch([string]$script:Settings.Quality.Profile){'Tolerant'{$tolerant.IsChecked=$true};'Demanding'{$demanding.IsChecked=$true};default{$balanced.IsChecked=$true}}
+    $dialog.FindName('CancelButton').Add_Click({$dialog.DialogResult=$false;$dialog.Close()})
+    $dialog.FindName('SaveButton').Add_Click({$dialog.DialogResult=$true;$dialog.Close()})
+    if(-not $dialog.ShowDialog()){return}
+    if($tolerant.IsChecked){$profile='Tolerant';$review=128;$preferred=192}
+    elseif($demanding.IsChecked){$profile='Demanding';$review=256;$preferred=320}
+    else{$profile='Balanced';$review=192;$preferred=256}
+    $script:Settings.Quality.Profile=$profile
+    $script:Settings.Quality.CriticalMp3Bitrate=128
+    $script:Settings.Quality.ReviewMp3Bitrate=$review
+    $script:Settings.Quality.PreferredMp3Bitrate=$preferred
+    $script:Settings.Quality.MinimumMp3Bitrate=$review
+    Save-Settings
+    Show-Message "Padrão salvo. Execute a auditoria novamente para aplicar a nova leitura às tracks." 'Padrão de qualidade'
+}
+
+function Show-DownloadSettingsDialog {
+    [xml]$settingsXaml=@'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Width="540" Height="420" WindowStartupLocation="CenterOwner" WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" Background="#171613" FontFamily="Segoe UI" Foreground="#171613">
+  <Border BorderBrush="#171613" BorderThickness="1" Background="#D5D1C8">
+    <Grid><Grid.RowDefinitions><RowDefinition Height="46"/><RowDefinition Height="*"/><RowDefinition Height="64"/></Grid.RowDefinitions>
+      <Border Background="#171613" Padding="16,0"><TextBlock Text="CONFIGURAÇÕES DE DOWNLOAD" Foreground="#F2F0EA" FontWeight="Bold" FontSize="12" VerticalAlignment="Center"/></Border>
+      <StackPanel Grid.Row="1" Margin="22,20">
+        <TextBlock Text="COMO SALVAR AS TRACKS" FontSize="17" FontWeight="Bold"/>
+        <TextBlock Text="A configuração recomendada já vem marcada. Você pode mudar quando quiser." Foreground="#57534C" FontSize="11" Margin="0,4,0,18"/>
+        <Border Background="#E5E2DA" BorderBrush="#969188" BorderThickness="1" Padding="14">
+          <StackPanel>
+            <CheckBox x:Name="ArtworkCheck" Content="Incluir capa no arquivo" FontWeight="SemiBold" Margin="0,0,0,5"/>
+            <TextBlock Text="Usa a melhor imagem disponível e prepara em JPEG para players e equipamentos DJ." Foreground="#57534C" FontSize="10" Margin="22,0,0,14" TextWrapping="Wrap"/>
+            <CheckBox x:Name="MetadataCheck" Content="Incluir título e artista no arquivo" FontWeight="SemiBold" Margin="0,0,0,5"/>
+            <TextBlock Text="Mantém os dados da track dentro do MP3, além do nome do arquivo." Foreground="#57534C" FontSize="10" Margin="22,0,0,14" TextWrapping="Wrap"/>
+            <TextBlock Text="DOWNLOADS AO MESMO TEMPO" FontSize="10" FontWeight="Bold"/>
+            <ComboBox x:Name="ConcurrentCombo" Width="170" HorizontalAlignment="Left" Margin="0,6,0,0"><ComboBoxItem Content="1 — mais estável" Tag="1"/><ComboBoxItem Content="2 — recomendado" Tag="2"/><ComboBoxItem Content="3 — mais rápido" Tag="3"/></ComboBox>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+      <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="14">
+        <Button x:Name="CancelButton" Content="CANCELAR" Width="112" Height="36" Margin="0,0,8,0" Background="#C5C1B8" Foreground="#171613" BorderBrush="#6F6A62"/>
+        <Button x:Name="SaveButton" Content="SALVAR" Width="112" Height="36" Background="#171613" Foreground="#F2F0EA" BorderBrush="#24221F" FontWeight="Bold"/>
+      </StackPanel>
+    </Grid>
+  </Border>
+</Window>
+'@
+    $reader=New-Object Xml.XmlNodeReader $settingsXaml;$dialog=[Windows.Markup.XamlReader]::Load($reader);$dialog.Owner=$window
+    $art=$dialog.FindName('ArtworkCheck');$meta=$dialog.FindName('MetadataCheck');$combo=$dialog.FindName('ConcurrentCombo')
+    $art.IsChecked=[bool]$script:Settings.Acquisition.EmbedArtwork;$meta.IsChecked=[bool]$script:Settings.Acquisition.EmbedMetadata
+    $wanted=[string]$script:Settings.Acquisition.ConcurrentDownloads;foreach($item in $combo.Items){if([string]$item.Tag -eq $wanted){$combo.SelectedItem=$item;break}};if($combo.SelectedIndex-lt 0){$combo.SelectedIndex=1}
+    $dialog.FindName('CancelButton').Add_Click({$dialog.DialogResult=$false;$dialog.Close()})
+    $dialog.FindName('SaveButton').Add_Click({$dialog.DialogResult=$true;$dialog.Close()})
+    if($dialog.ShowDialog()){$script:Settings.Acquisition.EmbedArtwork=[bool]$art.IsChecked;$script:Settings.Acquisition.EmbedMetadata=[bool]$meta.IsChecked;$script:Settings.Acquisition.ConcurrentDownloads=[int]$combo.SelectedItem.Tag;Save-Settings;$DownloadStatusText.Text='Configurações de download salvas.'}
+}
+
 function Select-ComboTag {
     param($Combo, [string]$Tag)
     foreach ($item in @($Combo.Items)) { if ([string]$item.Tag -eq $Tag) { $Combo.SelectedItem = $item; return } }
@@ -410,7 +592,7 @@ function Show-TemplateVariablesDialog {
         [pscustomobject]@{Token='{AAAA}';Description='Ano com quatro dígitos'},[pscustomobject]@{Token='{AA}';Description='Ano com dois dígitos'},
         [pscustomobject]@{Token='{MES}';Description='Nome do mês'},[pscustomobject]@{Token='{MES_NUM}';Description='Número do mês'},[pscustomobject]@{Token='{DIA}';Description='Dia'},
         [pscustomobject]@{Token='{GENERO}';Description='Gênero'},[pscustomobject]@{Token='{ARTISTA}';Description='Artista'},[pscustomobject]@{Token='{ALBUM}';Description='Álbum'},[pscustomobject]@{Token='{ANO}';Description='Ano informado na track'},
-        [pscustomobject]@{Token='{BPM}';Description='BPM, quando já estiver disponível'},[pscustomobject]@{Token='{BPM_RANGE}';Description='Faixa de BPM, quando disponível'},[pscustomobject]@{Token='{KEY}';Description='Tonalidade, quando disponível'},
+        [pscustomobject]@{Token='{KEY}';Description='Tonalidade, quando disponível'},
         [pscustomobject]@{Token='{EXTENSAO}';Description='Extensão do arquivo'},[pscustomobject]@{Token='{FORMATO}';Description='Formato do áudio'},[pscustomobject]@{Token='{PASTA_ORIGEM}';Description='Pasta de origem'},
         [pscustomobject]@{Token='{PASTA_PAI}';Description='Pasta pai'},[pscustomobject]@{Token='{PASTA_RAIZ}';Description='Pasta raiz'},[pscustomobject]@{Token='{NOME_ARQUIVO}';Description='Nome atual do arquivo'},
         [pscustomobject]@{Token='{TITULO}';Description='Título da track'},[pscustomobject]@{Token='{BITRATE}';Description='Bitrate'},[pscustomobject]@{Token='{SAMPLE_RATE}';Description='Sample rate'}
@@ -509,6 +691,7 @@ function Scan-SelectedFolder {
         $ChooseFolderButton.IsEnabled = $false; $ApplyButton.IsEnabled = $false; $EditTrackMetadataButton.IsEnabled=$false
         $progressAction=New-UiProgressAction -Message {param($current,$total,$name) "Lendo $name ($current de $total)"} -Percent {param($current,$total) if($total){[int](($current/$total)*100)}else{0}}
         $script:Tracks = @(Get-AudioFiles -Source $source -Settings $script:Settings -IncludeHash:$IncludeHash -OnlyAudio:([bool]$OnlyAudioCheck.IsChecked) -OnProgress $progressAction)
+        foreach($track in $script:Tracks){$track|Add-Member NoteProperty TrackState (Get-TrackStateForItem -Item $track -Fallback 'No computador') -Force}
         $PreviewGrid.ItemsSource = $script:Tracks
         Update-Duplicates
         if ($script:Tracks.Count) {
@@ -584,8 +767,12 @@ function Invoke-CurrentPlan {
         $ChooseFolderButton.IsEnabled=$false; $ApplyButton.IsEnabled=$false
         $progressAction=New-UiProgressAction -Message {param($current,$total,$name) "Organizando $name ($current de $total)"} -Percent {param($current,$total) [int](($current/[Math]::Max(1,$total))*100)}
         $result = Invoke-OrganizationPlan -Plan $script:Plan -OnProgress $progressAction
+        foreach($done in @($result.Operation.Items|Where-Object{$_.Result-in@('Copied','Moved','DuplicateSkipped')})){
+            $planned=@($script:Plan.Items|Where-Object Index-eq$done.Index|Select-Object -First 1);if(-not$planned.Count){continue};$track=$planned[0].Track
+            Register-CrivoTrackEvent -RegistryPath $script:TrackRegistryPath -Event Organized -Title ([string]$track.Title) -Artist ([string]$track.Artist) -Path ([string]$track.FullName) -Destination ([string]$done.Destination)
+        }
         Refresh-UndoState
-        $extra = ''; if ($result.ReportPath) { $extra += "`nRelatório: $($result.ReportPath)" }; if ($result.HistoryPath) { $extra += "`nPonto de restauração criado." }
+        $extra = "`nArquivos originais: $(if($script:Plan.Action-eq'Move'){'movidos para o destino escolhido'}else{'mantidos no lugar'})"; if ($result.ReportPath) { $extra += "`nRelatório: $($result.ReportPath)" }; if ($result.HistoryPath) { $extra += "`nEsta organização pode ser desfeita pelo Histórico de organizações." }
         if($SendRekordboxCheck.IsChecked){try{$rb=Export-OrganizedPlanToRekordbox -Plan $script:Plan -Operation $result.Operation;if($rb){$needsAnalysis=if($rb.Import.PSObject.Properties['tracksNeedingAnalysis']){[int]$rb.Import.tracksNeedingAnalysis}else{0};$analysisText=if($needsAnalysis -gt 0){"`n$needsAnalysis track(s) aguardam a análise oficial do Rekordbox (waveform e beatgrid)."}else{"`nAs tracks já possuem análise do Rekordbox."};$extra+="`nPlaylist Rekordbox '$($rb.PlaylistName)' gravada diretamente e verificada ($($rb.Count) tracks).$analysisText`nBackup: $($rb.Import.BackupPath)"}}catch{Write-AppLog -Message $_.Exception.ToString() -Level ERROR;$extra+="`nFalha na gravação direta do Rekordbox: $($_.Exception.Message)"}}
         $completedCount=$result.Success;$skippedCount=if($result.PSObject.Properties['Skipped']){[int]$result.Skipped}else{0}
         [void](Scan-SelectedFolder);$script:Plan=$null;$ApplyButton.IsEnabled=$false
@@ -669,6 +856,123 @@ function Get-ODTDownloadPath {
     return Join-Path (Get-ODTInboxPath) 'Pending'
 }
 
+function Get-TrackStateForItem {
+    param($Item,[string]$Fallback='Nova')
+    $title=if($Item.PSObject.Properties['Title']){[string]$Item.Title}else{''};$artist=if($Item.PSObject.Properties['Artist']){[string]$Item.Artist}elseif($Item.PSObject.Properties['Source']){[string]$Item.Source}else{''};$url=if($Item.PSObject.Properties['Url']){[string]$Item.Url}else{''};$path=if($Item.PSObject.Properties['FinalPath']){[string]$Item.FinalPath}elseif($Item.PSObject.Properties['FullName']){[string]$Item.FullName}else{''}
+    $state=Get-CrivoTrackState -RegistryPath $script:TrackRegistryPath -Title $title -Artist $artist -SourceUrl $url -Path $path
+    return $(if($state.Known){[string]$state.Label}else{$Fallback})
+}
+
+function Set-DownloadTrackState {
+    param($Item)
+    if(-not$Item){return};$label=Get-TrackStateForItem -Item $Item
+    $Item|Add-Member NoteProperty TrackState $label -Force
+}
+
+function Register-CompletedDownloadState {
+    param($Item)
+    if(-not$Item -or $Item.Status-ne'Concluido' -or ($Item.PSObject.Properties['StateRecorded'] -and $Item.StateRecorded)){return}
+    $path=if($Item.PSObject.Properties['FinalPath']){[string]$Item.FinalPath}else{''};if(-not$path){return}
+    Register-CrivoTrackEvent -RegistryPath $script:TrackRegistryPath -Event Downloaded -Title ([string]$Item.Title) -Artist $(if($Item.PSObject.Properties['Artist']){[string]$Item.Artist}else{[string]$Item.Source}) -SourceUrl ([string]$Item.Url) -Path $path
+    $Item|Add-Member NoteProperty StateRecorded $true -Force;$Item|Add-Member NoteProperty TrackState 'Já baixada' -Force
+}
+
+function Save-DownloadSession {
+    $path=Join-Path (Get-AppDataRoot) 'Sessions\download-queue.json';$items=New-Object Collections.Generic.List[object]
+    foreach($item in $script:DownloadQueue){
+        if($item.Kind -in @('SpotifyResolver','PlaylistResolver','SpotifySourceResolver') -and $item.Status -in @('Analisando','Expandindo','Buscando fonte')){continue}
+        $status=[string]$item.Status;if($status -in @('Baixando','Pendente')){$status='Pronto'}
+        $items.Add([pscustomobject]@{Kind='LinkRequest';IsSelected=[bool]$item.IsSelected;Title=[string]$item.Title;Artist=$(if($item.PSObject.Properties['Artist']){[string]$item.Artist}else{''});Source=[string]$item.Source;Duration=[string]$item.Duration;Thumbnail=[string]$item.Thumbnail;Url=[string]$item.Url;DownloadUrl=$(if($item.PSObject.Properties['DownloadUrl']){[string]$item.DownloadUrl}else{[string]$item.Url});SpotifySourceUrl=$(if($item.PSObject.Properties['SpotifySourceUrl']){[string]$item.SpotifySourceUrl}else{''});Quality='MP3 320 kbps';QualityCode='320';Status=$status;Progress=$(if($status-eq'Concluido'){'100%'}else{''});ProgressValue=$(if($status-eq'Concluido'){100}else{0});Detail=$(if([string]$item.Status-in@('Baixando','Pendente')){'A sessão anterior foi interrompida — confirme para tentar novamente'}else{[string]$item.Detail});Process=$null;OutputFolder=[string]$item.OutputFolder;FinalPath=$(if($item.PSObject.Properties['FinalPath']){[string]$item.FinalPath}else{''});TrackState=$(if($item.PSObject.Properties['TrackState']){[string]$item.TrackState}else{'Nova'})})
+    }
+    $payload=[pscustomobject]@{SavedAt=(Get-Date).ToString('o');Items=$items.ToArray()};$json=$payload|ConvertTo-Json -Depth 6
+    $signature=[Convert]::ToBase64String([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($json)))
+    if($signature-eq$script:LastDownloadSessionSignature){return};$script:LastDownloadSessionSignature=$signature
+    [IO.Directory]::CreateDirectory((Split-Path $path -Parent))|Out-Null;[IO.File]::WriteAllText($path,$json,[Text.UTF8Encoding]::new($false))
+}
+
+function Restore-DownloadSession {
+    $path=Join-Path (Get-AppDataRoot) 'Sessions\download-queue.json';if(-not(Test-Path -LiteralPath $path -PathType Leaf)){return}
+    try{
+        $saved=Get-Content -LiteralPath $path -Raw -Encoding UTF8|ConvertFrom-Json
+        foreach($item in @($saved.Items)){
+            if($item.Status-eq'Concluido' -and (-not$item.FinalPath -or -not(Test-Path -LiteralPath ([string]$item.FinalPath) -PathType Leaf))){$item.Status='Pronto';$item.Progress='';$item.ProgressValue=0;$item.Detail='O arquivo concluído não está mais no local anterior — confirme para baixar novamente'}
+            $script:DownloadQueue.Add($item)
+        }
+        if($script:DownloadQueue.Count){$DownloadStatusText.Text="$($script:DownloadQueue.Count) item(ns) restaurado(s) da sessão anterior."}
+    }catch{Write-AppLog -Message "Falha ao restaurar a fila: $($_.Exception.Message)" -Level WARN}
+}
+
+function Show-DiscoverySources {
+    $providers=@(Get-DiscoveryProviderStatus -Settings $script:Settings)
+    $lines=@($providers|ForEach-Object{"$($_.Status)  •  $($_.Name)`n    $($_.Purpose)"})
+    Show-Message ("O CRIVO compara as fontes disponíveis e continua funcionando quando uma delas não responde.`n`n"+($lines -join "`n`n")) 'Fontes de pesquisa'
+}
+
+function Save-DiscoveryHistory {
+    param([string]$Query)
+    if([string]::IsNullOrWhiteSpace($Query)){return}
+    $existing=@($script:DiscoveryFollowed|Where-Object{$_.Query -eq $Query}|Select-Object -First 1)
+    if($existing.Count){$existing[0].LastChecked=(Get-Date).ToString('dd/MM/yyyy HH:mm');$existing[0].NewCount=$script:DiscoveryResults.Count}
+    else{$script:DiscoveryFollowed.Add([pscustomobject]@{Query=$Query;LastChecked=(Get-Date).ToString('dd/MM/yyyy HH:mm');NewCount=$script:DiscoveryResults.Count})}
+    $DiscoveryFollowGrid.Items.Refresh()
+}
+
+function Invoke-CrivoDiscoverySearch {
+    param([string]$Query,[string]$Mode='Radar')
+    if([string]::IsNullOrWhiteSpace($Query)){Show-Message 'Digite uma track, artista, selo, gênero, vibe ou contexto do set.' 'Pesquisar música';return}
+    $DiscoverySearchButton.IsEnabled=$false;$DiscoveryDigButton.IsEnabled=$false;$DiscoveryProgress.Visibility='Visible';$DiscoveryStatusText.Text='Comparando fontes disponíveis…';Pump-Ui
+    try{
+        $context=if($DiscoveryContextCombo.SelectedItem -and $DiscoveryContextCombo.SelectedItem.Tag){[string]$DiscoveryContextCombo.SelectedItem.Tag}else{'Balanced'}
+        $depth=if($DiscoveryDepthCombo.SelectedItem -and $DiscoveryDepthCombo.SelectedItem.Tag){[string]$DiscoveryDepthCombo.SelectedItem.Tag}else{'Balanced'}
+        $vocal=if($DiscoveryVocalCombo.SelectedItem){[string]$DiscoveryVocalCombo.SelectedItem.Content}else{'Tanto faz'}
+        $period=if($DiscoveryPeriodCombo.SelectedItem){[string]$DiscoveryPeriodCombo.SelectedItem.Content}else{'Qualquer época'}
+        if($Mode -eq 'Garimpo'){
+            if($DigDjsRadio.IsChecked){$context='Dj'}
+            if($DigUndergroundRadio.IsChecked){$depth='Underground'}
+            if($DigLabelsRadio.IsChecked){$depth='Underground'}
+        }
+        $result=Search-CrivoDiscovery -Query $Query.Trim() -Settings $script:Settings -Mode $Mode -Context $context -Depth $depth -Vocal $vocal -Period $period -Limit 24
+        $script:DiscoveryResults.Clear();foreach($item in @($result.Items)){$script:DiscoveryResults.Add($item)}
+        $DiscoveryResultsGrid.Items.Refresh();Save-DiscoveryHistory -Query $Query.Trim()
+        $available=@($script:DiscoveryResults|Where-Object{$_.Availability -eq 'DOWNLOAD DISPONÍVEL'}).Count
+        $suffix=if(@($result.Errors).Count){" • $(@($result.Errors).Count) fonte(s) não responderam"}else{''}
+        $DiscoveryStatusText.Text="$($script:DiscoveryResults.Count) resultado(s) comparados • $available pronto(s) para Baixar$suffix"
+        if(-not$script:DiscoveryResults.Count){Show-Message 'Nenhum resultado foi confirmado pelas fontes disponíveis. Tente artista + nome da track, um selo ou uma descrição mais curta.' 'Pesquisa concluída'}
+    }catch{Write-AppLog -Message $_.Exception.ToString() -Level ERROR;Show-Message $_.Exception.Message 'Não foi possível concluir a pesquisa' Error;$DiscoveryStatusText.Text='A pesquisa não foi concluída.'}
+    finally{$DiscoveryProgress.Visibility='Collapsed';$DiscoverySearchButton.IsEnabled=$true;$DiscoveryDigButton.IsEnabled=$true;Update-ContextInformation}
+}
+
+function Invoke-DiscoveryPreview {
+    $item=$DiscoveryResultsGrid.SelectedItem;if(-not$item){Show-Message 'Selecione uma faixa na lista para ouvir.' 'Pré-escuta';return}
+    if(-not[string]::IsNullOrWhiteSpace([string]$item.PreviewUrl)){
+        try{
+            if($script:DiscoveryPlaying -eq $item -and $DiscoveryPlayer.CanPause){$DiscoveryPlayer.Pause();$script:DiscoveryPlaying=$null;$DiscoveryPreviewButton.Content='PRÉ-ESCUTA';return}
+            $DiscoveryPlayer.Stop();$DiscoveryPlayer.Source=[Uri]::new([string]$item.PreviewUrl,[UriKind]::Absolute);$DiscoveryPlayer.Play();$script:DiscoveryPlaying=$item;$DiscoveryPreviewButton.Content='PAUSAR';$DiscoveryStatusText.Text="Tocando prévia: $($item.Artist) — $($item.Title)"
+        }catch{Show-Message 'A amostra desta fonte não pôde ser reproduzida agora. Use Ouvir na fonte.' 'Pré-escuta'}
+        return
+    }
+    if(-not[string]::IsNullOrWhiteSpace([string]$item.SourceUrl)){try{Start-Process -FilePath ([string]$item.SourceUrl)|Out-Null}catch{Show-Message $_.Exception.Message 'Não foi possível abrir a fonte' Error};return}
+    Show-Message 'Esta fonte não oferece amostra pública para a faixa. O resultado permanece como referência.' 'Pré-escuta indisponível'
+}
+
+function Send-DiscoverySelectionToDownload {
+    $selected=@($script:DiscoveryResults|Where-Object{$_.IsSelected})
+    if(-not$selected.Count -and $DiscoveryResultsGrid.SelectedItem){$selected=@($DiscoveryResultsGrid.SelectedItem)}
+    if(-not$selected.Count){Show-Message 'Marque pelo menos uma faixa para enviar.' 'Mandar para Baixar';return}
+    $searches=@($selected|Where-Object{[string]$_.DownloadUrl -like 'ytsearch*'})
+    $links=@($selected|Where-Object{-not[string]::IsNullOrWhiteSpace([string]$_.DownloadUrl) -and [string]$_.DownloadUrl -notlike 'ytsearch*'}|ForEach-Object{$_.DownloadUrl}|Select-Object -Unique)
+    $references=@($selected|Where-Object{[string]::IsNullOrWhiteSpace([string]$_.DownloadUrl)})
+    $before=$script:DownloadQueue.Count;$added=if($links.Count){Add-DownloadLinksToGrid -Text ($links -join "`n")}else{0}
+    foreach($track in $searches){
+        $duplicate=@($script:DownloadQueue|Where-Object{$_.PSObject.Properties['Url'] -and [string]$_.Url -eq [string]$track.DownloadUrl}).Count;if($duplicate){continue}
+        try{$resolver=Start-ODTPlaylistResolver -Url ([string]$track.DownloadUrl) -OutputRoot (Get-ODTDownloadPath) -EnginePath (Get-ODTDownloaderPath) -Quality '320' -SingleTrack;$resolver.Title="$($track.Artist) — $($track.Title)";$resolver.Detail='Conferindo uma origem compatível antes de liberar o download';$resolver.Thumbnail=[string]$track.Artwork;$script:DownloadQueue.Add($resolver);$added++}catch{Write-AppLog -Message $_.Exception.ToString() -Level WARN}
+    }
+    if($searches.Count -and $script:DownloadTimer){$script:DownloadTimer.Start()}
+    if($added){$MainTabs.SelectedIndex=1;Update-ContextInformation;$DownloadStatusText.Text="$added faixa(s) vieram da Pesquisa. Revise a lista e clique em Iniciar download."}
+    if($references.Count){Show-Message "$added faixa(s) foram enviadas para Baixar.`n`n$($references.Count) item(ns) ficaram na Pesquisa porque são somente referência, compra oficial ou audição na fonte." 'Seleção revisada'}
+    elseif(-not$added){Show-Message 'As faixas escolhidas já estavam na lista ou não possuem uma origem de download disponível.' 'Mandar para Baixar'}
+}
+
 function Open-ODTInbox {
     $root=Get-ODTInboxPath;Initialize-ODTInbox -Root $root|Out-Null;Start-Process explorer.exe -ArgumentList "`"$root`""
 }
@@ -693,25 +997,30 @@ function Update-DownloadStatus {
 }
 
 function Update-ContextInformation {
+    if($OpenHistoryButton){$OpenHistoryButton.Visibility=if([int]$MainTabs.SelectedIndex-eq 2){[Windows.Visibility]::Visible}else{[Windows.Visibility]::Collapsed}}
     switch([int]$MainTabs.SelectedIndex){
         0 {
+            $count=if($script:DiscoveryResults){$script:DiscoveryResults.Count}else{0};$selected=if($script:DiscoveryResults){@($script:DiscoveryResults|Where-Object{$_.IsSelected}).Count}else{0}
+            if($StatusText){$StatusText.Text="PESQUISAR • $count RESULTADO(S) • $selected SELECIONADO(S)"}
+        }
+        1 {
             Update-DownloadStatus
             $active=@($script:DownloadQueue|Where-Object{$_.Status -in @('Baixando','Analisando','Expandindo','Pendente')}).Count
             $StatusText.Text="BAIXAR • $($script:DownloadFolderTrackCount) TRACK(S) NA PASTA • $active EM ANDAMENTO"
         }
-        1 {
+        2 {
             Update-Dashboard
             if(-not(Test-Path -LiteralPath $SourceText.Text -PathType Container)){$StatusText.Text='ORGANIZAR • ESCOLHA A PASTA DE ORIGEM'}
             elseif(-not$script:DestinationChosen){$StatusText.Text="ORGANIZAR • $($script:Tracks.Count) TRACK(S) ANALISADAS • ESCOLHA O DESTINO"}
             elseif(-not$script:Plan){$StatusText.Text="ORGANIZAR • $($script:Tracks.Count) TRACK(S) ANALISADAS • RECALCULANDO PLANO"}
             else{$ready=@($script:Plan.Items|Where-Object Status -eq 'Ready').Count;$StatusText.Text="ORGANIZAR • $($script:Tracks.Count) TRACK(S) ANALISADAS • $ready PRONTA(S)"}
         }
-        2 {
+        3 {
             if($script:RekordboxAudit){$StatusText.Text="AUDITORIA • $($script:RekordboxAudit.Total) TRACK(S) • $($script:RekordboxAudit.Problems) PROBLEMA(S) ENCONTRADO(S)"}
             elseif($script:AuditMode -eq 'Usb'){$StatusText.Text='AUDITORIA • ESCOLHA O PENDRIVE E CLIQUE EM VERIFICAR'}
             else{$StatusText.Text='AUDITORIA • CLIQUE EM ESCANEAR BIBLIOTECA'}
         }
-        3 {
+        4 {
             if($script:UsbHealthReport){$StatusText.Text="KIT DE FERRAMENTAS USB • $($script:UsbHealthReport.Overall.ToUpperInvariant())"}
             else{$StatusText.Text='KIT DE FERRAMENTAS USB • ESCOLHA UM DISPOSITIVO PARA O DIAGNÓSTICO SOMENTE LEITURA'}
         }
@@ -794,7 +1103,7 @@ function Add-DownloadLinksToGrid {
         if($exists){continue}
         try{
             $isSpotify=$url -match '^https?://(open\.)?spotify\.com/';$isSingleSpotify=$url -match '^https?://(open\.)?spotify\.com/(?:intl-[a-z]{2}(?:-[a-z]{2})?/)?track/';$isYouTubeTrack=$url -match '(youtube\.com/watch\?|youtu\.be/)';$isSoundCloudUserPage=$url -match '^https?://(?:www\.)?soundcloud\.com/[\w-]+/?(?:[?#].*)?$';$isPlaylist=(-not$isYouTubeTrack -and $url -match '([?&]list=|/playlist(?:s)?/|/sets?/|/albums?/|/mix(?:es)?/|/collection/|/tracklist/|/shows?/|/channels?/|/series/|/feed/)') -or $isSoundCloudUserPage;$singleTrack=(-not$isPlaylist)
-            $resolver=if($isSpotify) { Start-ODTSpotifyResolver -Url $url -OutputRoot $root -EnginePath $spotifyEngine -FFmpegPath $ffmpeg -Quality '320' } else { Start-ODTPlaylistResolver -Url $url -OutputRoot $root -EnginePath $engine -Quality '320' -SingleTrack:$singleTrack }
+            $resolver=if($isSpotify) { Start-ODTSpotifyResolver -Url $url -OutputRoot $root -EnginePath $spotifyEngine -FFmpegPath $ffmpeg -Quality '320' -Threads ([int]$script:Settings.Acquisition.SpotifyResolverThreads) } else { Start-ODTPlaylistResolver -Url $url -OutputRoot $root -EnginePath $engine -Quality '320' -SingleTrack:$singleTrack }
             if($isSingleSpotify -or -not$isPlaylist){$resolver.Title='Lendo dados da track...';$resolver.Detail='Buscando título, artista e capa';$resolver.TimeoutSeconds=90}elseif($url -match '(?i)/discover/sets/personalized-tracks'){$resolver.Title='Lendo playlist personalizada...';$resolver.Detail='Usando a sessão local do navegador para separar as tracks'}else{$resolver.Title='Lendo playlist...';$resolver.Detail='Separando a playlist em tracks'}
             $script:DownloadQueue.Add($resolver);$added++
         }catch{
@@ -840,7 +1149,7 @@ function Add-DroppedDownloadLinks {
 function Remove-SelectedDownloadsFromGrid {
     $selected=@($DownloadQueueGrid.SelectedItems);if(-not$selected.Count){Show-Message 'Destaque uma ou mais linhas da lista para remover.' 'Remover da fila';return}
     $removed=0;$blocked=0;foreach($item in $selected){if($item.Status -in @('Baixando','Analisando','Expandindo','Pendente')){$blocked++;continue};if($script:DownloadQueue.Remove($item)){$removed++}}
-    $DownloadQueueGrid.Items.Refresh();$DownloadStatusText.Text="$removed item(ns) removido(s) da fila.";if($blocked){Show-Message "$blocked item(ns) estão em processamento e não foram removidos." 'Remover da fila'}
+    $DownloadQueueGrid.Items.Refresh();Save-DownloadSession;$DownloadStatusText.Text="$removed item(ns) removido(s) da fila.";if($blocked){Show-Message "$blocked item(ns) estão em processamento e não foram removidos." 'Remover da fila'}
 }
 
 function Import-RekordboxMetadataFile {
@@ -903,6 +1212,126 @@ function Get-RekordboxDatabaseLibrary {
     }finally{foreach($temporary in @($payloadPath,$stdout,$stderr)){if(Test-Path -LiteralPath $temporary -PathType Leaf){[IO.File]::Delete($temporary)}}}
 }
 
+function Select-RekordboxOrganizerDatabase {
+    $dialog=New-Object Windows.Forms.OpenFileDialog
+    $dialog.Title='Selecionar master.db do Rekordbox'
+    $dialog.Filter='Banco do Rekordbox (master.db)|master.db|Banco de dados (*.db)|*.db|Todos os arquivos (*.*)|*.*'
+    if($dialog.ShowDialog() -ne [Windows.Forms.DialogResult]::OK){return}
+    $RekordboxOrganizerDatabaseText.Text=$dialog.FileName
+    if(-not$script:Settings.PSObject.Properties['Rekordbox']){$script:Settings|Add-Member NoteProperty Rekordbox ([pscustomobject]@{})}
+    if($script:Settings.Rekordbox.PSObject.Properties['DatabasePath']){$script:Settings.Rekordbox.DatabasePath=$dialog.FileName}else{$script:Settings.Rekordbox|Add-Member NoteProperty DatabasePath $dialog.FileName}
+    Save-Settings
+    $script:RekordboxOrganizerLibrary=$null;$script:RekordboxOrganizerRows.Clear();$RekordboxOrganizerGrid.ItemsSource=$script:RekordboxOrganizerRows
+    $CreateRekordboxBpmPlaylistsButton.IsEnabled=$false;$RekordboxOrganizerStatusText.Text='BASE ESCOLHIDA • CLIQUE EM LER BIBLIOTECA'
+}
+
+function Get-RekordboxOrganizerSourceTracks {
+    if(-not$script:RekordboxOrganizerLibrary){return @()}
+    $selected=$RekordboxOrganizerSourceCombo.SelectedItem
+    if(-not$selected -or [string]$selected.Tag -eq 'ALL'){return @($script:RekordboxOrganizerLibrary.Tracks)}
+    $playlist=$selected.Tag
+    $ids=@{};foreach($id in @($playlist.TrackIDs)){$ids[[string]$id]=$true}
+    return @($script:RekordboxOrganizerLibrary.Tracks|Where-Object{$ids.ContainsKey([string]$_.TrackID)})
+}
+
+function Refresh-RekordboxOrganizerFilter {
+    if(-not$script:RekordboxOrganizerLibrary){return}
+    $sourceTracks=@(Get-RekordboxOrganizerSourceTracks)
+    $existingSelections=@{};foreach($row in @($script:RekordboxOrganizerRows)){if($row.TrackID){$existingSelections[[string]$row.TrackID]=[bool]$row.Selected}}
+    $script:RekordboxOrganizerRows.Clear()
+    foreach($track in $sourceTracks){
+        $bpm=0.0;[void][double]::TryParse(([string]$track.Bpm -replace ',','.'),[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$bpm)
+        $selected=if($existingSelections.ContainsKey([string]$track.TrackID)){$existingSelections[[string]$track.TrackID]}else{[bool]$track.Exists}
+        $modified=$null;$created=$null;if($track.Exists){try{$modified=[IO.File]::GetLastWriteTime([string]$track.Location);$created=[IO.File]::GetCreationTime([string]$track.Location)}catch{}}
+        $script:RekordboxOrganizerRows.Add([pscustomobject]@{Selected=$selected;TrackID=[string]$track.TrackID;Name=[string]$track.Name;Title=[string]$track.Name;Artist=[string]$track.Artist;Album=[string]$track.Album;Genre=[string]$track.Genre;Year=[string]$track.Year;LastWriteTime=$modified;CreationTime=$created;Bpm=$bpm;Key=[string]$track.Key;Bitrate=[int]$track.Bitrate;SampleRate=[int]$track.SampleRate;FullName=[string]$track.Location;Exists=[bool]$track.Exists;PlaylistDisplay=(@($track.PlaylistNames)-join '; ');BpmStatus=$(if($bpm -gt 0){'BPM analisado'}else{'BPM não analisado'})})
+    }
+    $RekordboxOrganizerGrid.ItemsSource=$script:RekordboxOrganizerRows
+    $RekordboxOrganizerTotalCount.Text=[string]$sourceTracks.Count
+    $RekordboxOrganizerAnalyzedCount.Text=[string]@($script:RekordboxOrganizerRows|Where-Object{$_.Bpm -gt 0}).Count
+    $RekordboxOrganizerMissingCount.Text=[string]@($script:RekordboxOrganizerRows|Where-Object{$_.Bpm -le 0}).Count
+    $view=[Windows.Data.CollectionViewSource]::GetDefaultView($RekordboxOrganizerGrid.ItemsSource)
+    $search=$RekordboxOrganizerSearchText.Text.Trim().ToLowerInvariant();$filter=Get-SelectedTag $RekordboxOrganizerFilterCombo
+    $view.Filter=[Predicate[object]]{param($item)
+        if($filter -eq 'Analyzed' -and [double]$item.Bpm -le 0){return $false}
+        if($filter -eq 'Missing' -and [double]$item.Bpm -gt 0){return $false}
+        if($search){return ("$($item.Name) $($item.Artist) $($item.Genre) $($item.PlaylistDisplay)".ToLowerInvariant().Contains($search))}
+        return $true
+    }.GetNewClosure()
+    $view.Refresh();$CreateRekordboxBpmPlaylistsButton.IsEnabled=@($script:RekordboxOrganizerRows|Where-Object{$_.Exists}).Count -gt 0
+    $RekordboxOrganizerStatusText.Text="$($sourceTracks.Count) TRACK(S) • $(@($script:RekordboxOrganizerRows|Where-Object{$_.Bpm -gt 0}).Count) COM BPM ANALISADO"
+}
+
+function Read-RekordboxOrganizerLibrary {
+    $path=$RekordboxOrganizerDatabaseText.Text
+    if(-not(Test-Path -LiteralPath $path -PathType Leaf)){try{$path=Get-RekordboxDatabasePath;$RekordboxOrganizerDatabaseText.Text=$path}catch{Show-Message $_.Exception.Message 'Biblioteca do Rekordbox' Error;return}}
+    $ScanRekordboxOrganizerButton.IsEnabled=$false;$RekordboxOrganizerProgress.Value=10;$RekordboxOrganizerStatusText.Text='LENDO A BIBLIOTECA EM MODO SOMENTE LEITURA…';Pump-Ui
+    try{
+        $script:RekordboxOrganizerLibrary=Get-RekordboxDatabaseLibrary -Path $path
+        $RekordboxOrganizerSourceCombo.Items.Clear();$all=New-Object Windows.Controls.ComboBoxItem;$all.Content='Toda a biblioteca';$all.Tag='ALL';$all.IsSelected=$true;[void]$RekordboxOrganizerSourceCombo.Items.Add($all)
+        foreach($playlist in @($script:RekordboxOrganizerLibrary.Playlists|Sort-Object Path)){$item=New-Object Windows.Controls.ComboBoxItem;$item.Content="$($playlist.Path) ($($playlist.TrackCount))";$item.Tag=$playlist;[void]$RekordboxOrganizerSourceCombo.Items.Add($item)}
+        $RekordboxOrganizerSourceCombo.IsEnabled=$true;$RekordboxOrganizerProgress.Value=100;Refresh-RekordboxOrganizerFilter
+    }catch{$script:RekordboxOrganizerLibrary=$null;$CreateRekordboxBpmPlaylistsButton.IsEnabled=$false;$RekordboxOrganizerStatusText.Text='NÃO FOI POSSÍVEL LER A BIBLIOTECA';Write-AppLog -Message $_.Exception.ToString() -Level ERROR;Show-Message $_.Exception.Message 'Falha ao ler o Rekordbox' Error}
+    finally{$ScanRekordboxOrganizerButton.IsEnabled=$true}
+}
+
+function Get-RekordboxBpmRangeName {
+    param([double]$Bpm)
+    if($Bpm -le 0){return 'BPM não analisado'}
+    $range=@($script:Settings.BpmRanges|Where-Object{$Bpm -ge [double]$_.Min -and $Bpm -le [double]$_.Max}|Select-Object -First 1)
+    if($range.Count){return [string]$range[0].Name}
+    return ('{0:0.##} BPM' -f $Bpm)
+}
+
+function Get-RekordboxOrganizerGroupName {
+    param([Parameter(Mandatory)]$Track,[Parameter(Mandatory)][string]$Mode,[string]$DateSource='LastWriteTime')
+    $genre=if([string]::IsNullOrWhiteSpace([string]$Track.Genre)){'Gênero não informado'}else{[string]$Track.Genre}
+    $dateValue=if($DateSource-eq'CreationTime'){$Track.CreationTime}elseif($DateSource-eq'MetadataYear' -and [string]$Track.Year -match'^\d{4}$'){[datetime]::new([int]$Track.Year,1,1)}else{$Track.LastWriteTime}
+    $date=if($dateValue){if($DateSource-eq'MetadataYear'){([datetime]$dateValue).ToString('yyyy')}else{([datetime]$dateValue).ToString('yyyy - MM - MMMM',[Globalization.CultureInfo]::GetCultureInfo('pt-BR'))}}else{'Data não disponível'}
+    switch($Mode){
+        'Date'{return $date}
+        'Genre'{return $genre}
+        'DateGenre'{return "$date — $genre"}
+        'Bpm'{return Get-RekordboxBpmRangeName -Bpm ([double]$Track.Bpm)}
+        'GenreBpm'{return "$genre — $(Get-RekordboxBpmRangeName -Bpm ([double]$Track.Bpm))"}
+        'DateBpm'{return "$date — $(Get-RekordboxBpmRangeName -Bpm ([double]$Track.Bpm))"}
+        'DateGenreBpm'{return "$date — $genre — $(Get-RekordboxBpmRangeName -Bpm ([double]$Track.Bpm))"}
+        default{return $genre}
+    }
+}
+
+function Sync-RekordboxOrganizerMode {
+    $mode=Get-SelectedTag $RekordboxOrganizerModeCombo;$isBpm=$mode-in@('Bpm','GenreBpm','DateBpm','DateGenreBpm')
+    $usesDate=$mode-in@('Date','DateGenre','DateBpm','DateGenreBpm');$RekordboxDateSourceCombo.IsEnabled=$usesDate;$RekordboxDateSourceCombo.Opacity=if($usesDate){1}else{0.45}
+    $RekordboxIncludeUnanalyzedCheck.IsEnabled=$isBpm;$RekordboxIncludeUnanalyzedCheck.Opacity=if($isBpm){1}else{0.45}
+    if($isBpm -and $RekordboxBpmPlaylistPrefixText.Text-eq'CRIVO DJ'){$RekordboxBpmPlaylistPrefixText.Text='BPM'}
+    elseif(-not$isBpm -and $RekordboxBpmPlaylistPrefixText.Text-eq'BPM'){$RekordboxBpmPlaylistPrefixText.Text='CRIVO DJ'}
+}
+
+function Create-RekordboxBpmPlaylists {
+    if(-not$script:RekordboxOrganizerLibrary){Show-Message 'Leia a biblioteca do Rekordbox primeiro.' 'Criar playlists';return}
+    $mode=Get-SelectedTag $RekordboxOrganizerModeCombo
+    $selected=@($script:RekordboxOrganizerRows|Where-Object{$_.Selected -and $_.Exists})
+    $includeMissing=[bool]$RekordboxIncludeUnanalyzedCheck.IsChecked
+    $usesBpm=$mode-in@('Bpm','GenreBpm','DateBpm','DateGenreBpm');$eligible=if($usesBpm){@($selected|Where-Object{$_.Bpm -gt 0 -or $includeMissing})}else{$selected}
+    if(-not$eligible.Count){Show-Message 'Nenhuma track elegível foi selecionada. No modo BPM, você pode incluir também as tracks ainda não analisadas.' 'Criar playlists';return}
+    $dateSource=Get-SelectedTag $RekordboxDateSourceCombo;$groups=@($eligible|Group-Object {Get-RekordboxOrganizerGroupName -Track $_ -Mode $mode -DateSource $dateSource}|Sort-Object Name)
+    $prefix=$RekordboxBpmPlaylistPrefixText.Text.Trim();if([string]::IsNullOrWhiteSpace($prefix)){$prefix='CRIVO DJ'}
+    $summary=@($groups|ForEach-Object{"$prefix — $($_.Name): $($_.Count) track(s)"}) -join "`n"
+    $criterion=@{Date='data do arquivo';Genre='gênero';DateGenre='data do arquivo + gênero';Bpm='BPM já analisado pelo Rekordbox';GenreBpm='gênero + BPM já analisado';DateBpm='data do arquivo + BPM já analisado';DateGenreBpm='data do arquivo + gênero + BPM já analisado'}[$mode]
+    if(-not(Show-CrivoConfirm -Title 'Criar playlists no Rekordbox' -ConfirmText 'CRIAR PLAYLISTS' -CancelText 'VOLTAR' -Message "O CRIVO criará $($groups.Count) playlist(s) por $criterion.`n`n$summary`n`nNenhum arquivo será movido. O Rekordbox precisa estar fechado e um backup será criado antes de cada gravação.")){return}
+    $CreateRekordboxBpmPlaylistsButton.IsEnabled=$false;$RekordboxOrganizerProgress.Value=0;$results=New-Object Collections.Generic.List[object]
+    try{
+        for($i=0;$i -lt$groups.Count;$i++){
+            $group=$groups[$i];$name="$prefix — $($group.Name)";$percent=[int](($i/[Math]::Max(1,$groups.Count))*100);$RekordboxOrganizerProgress.Value=$percent;$RekordboxOrganizerStatusText.Text="CRIANDO $name…";Pump-Ui
+            $result=Write-RekordboxPlaylistDirect -Tracks @($group.Group) -PlaylistName $name;$results.Add($result)
+        }
+        $RekordboxOrganizerProgress.Value=100;$RekordboxOrganizerStatusText.Text="$($results.Count) PLAYLIST(S) CRIADA(S) E VERIFICADA(S)"
+        $backups=@($results|ForEach-Object{$_.BackupPath}|Where-Object{$_}|Select-Object -Unique)
+        Show-Message "$($results.Count) playlist(s) foram criadas e verificadas no Rekordbox.`n`nCritério: $criterion`nTracks organizadas: $($eligible.Count)`nArquivos movidos: nenhum`nBackups criados: $($backups.Count)`n`nO histórico de arquivos do CRIVO não desfaz playlists do Rekordbox; use os backups informados se necessário." 'Playlists criadas'
+    }catch{Write-AppLog -Message $_.Exception.ToString() -Level ERROR;$RekordboxOrganizerStatusText.Text='A GRAVAÇÃO FOI INTERROMPIDA COM SEGURANÇA';Show-Message $_.Exception.Message 'Falha ao criar playlists' Error}
+    finally{$CreateRekordboxBpmPlaylistsButton.IsEnabled=$true}
+}
+
 function Restore-RekordboxDatabaseBackup {
     param([Parameter(Mandatory)][string]$DatabaseDirectory,[Parameter(Mandatory)][string]$BackupDirectory)
     foreach($name in @('master.db','master.db-wal','master.db-shm','masterPlaylists6.xml','master.backup.db')){
@@ -939,7 +1368,9 @@ function Write-RekordboxPlaylistDirect {
         $helperSucceeded=[bool]($result -and $result.PSObject.Properties['success'] -and [bool]$result.success)
         $exitCode=$null;try{if($null -ne $process.ExitCode){$exitCode=[int]$process.ExitCode}}catch{}
         if(($null -ne $exitCode -and $exitCode -ne 0) -or -not$helperSucceeded){$codeLabel=if($null -eq $exitCode){'indisponível'}else{[string]$exitCode};$message=if($result -and $result.PSObject.Properties['message'] -and $result.message){[string]$result.message}elseif($errorOutput){$errorOutput}elseif($output){"O helper encerrou com código $codeLabel e devolveu uma resposta sem mensagem de erro."}else{'O helper não retornou um resultado válido.'};throw $message}
-        $result|Add-Member NoteProperty BackupPath $backupDirectory -Force;Set-Status 'Playlist gravada diretamente no Rekordbox' 100;return $result
+        $result|Add-Member NoteProperty BackupPath $backupDirectory -Force
+        foreach($track in $Tracks){Register-CrivoTrackEvent -RegistryPath $script:TrackRegistryPath -Event RekordboxExported -Title ([string]$track.Title) -Artist ([string]$track.Artist) -Path ([string]$track.FullName) -Playlist $PlaylistName}
+        Set-Status 'Playlist gravada diretamente no Rekordbox' 100;return $result
     }catch{
         try{Restore-RekordboxDatabaseBackup -DatabaseDirectory $databaseDirectory -BackupDirectory $backupDirectory}catch{Write-AppLog -Message "Falha ao restaurar backup do Rekordbox: $($_.Exception.Message)" -Level ERROR}
         throw "A gravação direta falhou e o backup foi restaurado.`n$($_.Exception.Message)`nBackup: $backupDirectory"
@@ -1001,26 +1432,74 @@ function Select-RekordboxIntegrationXml {
 }
 
 function Clear-AuditDisplay {
-    $script:RekordboxAudit=$null;$RekordboxAuditGrid.ItemsSource=@();$AuditCollectionCount.Text='—';$AuditMissingCount.Text='—';$AuditQualityCount.Text='—';$AuditDataCount.Text='—';$AuditDuplicateCount.Text='—';$ExportRekordboxAuditButton.IsEnabled=$false;$EditAuditMetadataButton.IsEnabled=$false;$ReviewAuditButton.IsEnabled=$false
+    $script:RekordboxAudit=$null;$RekordboxAuditGrid.ItemsSource=@();$AuditCollectionCount.Text='—';$AuditMissingCount.Text='—';$AuditQualityCount.Text='—';$AuditDataCount.Text='—';$AuditDuplicateCount.Text='—';$ExportRekordboxAuditButton.IsEnabled=$false;$EditAuditMetadataButton.IsEnabled=$false;$AuditIgnoreButton.IsEnabled=$false;$PrepareSetButton.IsEnabled=$false;$ReviewAuditButton.IsEnabled=$false
 }
 
 function Reset-RekordboxAuditState {
     $script:RekordboxLibrary=$null;$script:RekordboxLibraryAudit=$null;$script:RekordboxUsbAudit=$null;Clear-AuditDisplay
 }
 
+function Save-AndCompareAuditSnapshot {
+    param([Parameter(Mandatory)]$Audit)
+    $directory=Join-Path (Get-AppDataRoot) 'Audit snapshots';[IO.Directory]::CreateDirectory($directory)|Out-Null
+    $mode=if([string]$Audit.Mode-eq'Usb'){'pendrive'}else{'biblioteca'};$path=Join-Path $directory ("ultima-auditoria-$mode.json")
+    $current=@($Audit.Rows|Where-Object{$_.IssueCount-gt 0}|ForEach-Object{[pscustomobject]@{Key=(([string]$_.Location).Trim().ToLowerInvariant());Issues=[string]$_.IssueCategories;Title=[string]$_.Title}})
+    $previous=@();if(Test-Path -LiteralPath $path -PathType Leaf){try{$saved=Get-Content -LiteralPath $path -Raw -Encoding UTF8|ConvertFrom-Json;$previous=@($saved.Rows)}catch{$previous=@()}}
+    $previousKeys=@{};foreach($row in $previous){$previousKeys[[string]$row.Key]=[string]$row.Issues};$currentKeys=@{};foreach($row in $current){$currentKeys[[string]$row.Key]=[string]$row.Issues}
+    $newCount=@($current|Where-Object{-not$previousKeys.ContainsKey([string]$_.Key)}).Count
+    $resolvedCount=@($previous|Where-Object{-not$currentKeys.ContainsKey([string]$_.Key)}).Count
+    [IO.File]::WriteAllText($path,([pscustomobject]@{SavedAt=(Get-Date).ToString('o');Mode=$mode;Rows=$current}|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
+    if(-not$previous.Count){return 'Referência desta auditoria salva para a próxima comparação.'}
+    return "Desde a última auditoria: $newCount nova(s) pendência(s) e $resolvedCount resolvida(s)."
+}
+
 function Show-AuditResult {
     param([Parameter(Mandatory)]$Audit)
+    foreach($row in @($Audit.Rows)){
+        $fallback=if([string]$Audit.Mode-eq'Usb'){'Já exportada para USB'}else{'Já está no Rekordbox'}
+        $state=Get-CrivoTrackState -RegistryPath $script:TrackRegistryPath -Title ([string]$row.Title) -Artist ([string]$row.Artist) -Path ([string]$row.Location)
+        $row|Add-Member NoteProperty TrackState $(if($state.Known){[string]$state.Label}else{$fallback}) -Force
+    }
+    $comparison=Save-AndCompareAuditSnapshot -Audit $Audit
     $script:RekordboxAudit=$Audit;$AuditCollectionCount.Text=[string]$Audit.Total;$AuditMissingCount.Text=[string]$Audit.MissingFiles;$AuditQualityCount.Text=[string]$Audit.QualityIssues;$AuditDataCount.Text=[string]$Audit.DataProblems
     $exact=if($Audit.PSObject.Properties['DuplicatePaths']){[int]$Audit.DuplicatePaths}else{0};$possible=if($Audit.PSObject.Properties['PossibleDuplicates']){[int]$Audit.PossibleDuplicates}else{0};$locations=if($Audit.PSObject.Properties['LocationIssues']){[int]$Audit.LocationIssues}else{0};$sourceFolders=if($Audit.PSObject.Properties['SourceFolders']){[int]$Audit.SourceFolders}else{0};$AuditDuplicateCount.Text="$exact / $possible"
     if([string]$Audit.Mode -eq 'Usb'){
-        $AuditTotalLabel.Text='TRACKS NO DISPOSITIVO';$AuditMissingLabel.Text='ARQUIVOS COM FALHA';$AuditQualityLabel.Text='QUALIDADE SUSPEITA';$AuditDataLabel.Text='DADOS / ESTRUTURA';$AuditDuplicateLabel.Text='DUPLICATAS / POSSÍVEIS';$AuditReadOnlyText.Text='O dispositivo foi apenas lido. Nenhum arquivo ou banco foi alterado.'
-        $RekordboxSummaryText.Text="$($Audit.Total) tracks | $exact duplicada(s), $possible possível(is) | $locations origem(ns) dispersa(s) em $sourceFolders pasta(s) | $($Audit.AnalysisFileCount) arquivo(s) de análise"
+        $AuditTotalLabel.Text='TRACKS NO DISPOSITIVO';$AuditMissingLabel.Text='ARQUIVOS COM FALHA';$AuditQualityLabel.Text='QUALIDADE PARA REVISAR';$AuditDataLabel.Text='DADOS / ESTRUTURA';$AuditDuplicateLabel.Text='DUPLICATAS / POSSÍVEIS';$AuditReadOnlyText.Text='O dispositivo foi apenas lido. Nenhum arquivo ou banco foi alterado.'
+        $RekordboxSummaryText.Text="$($Audit.Total) tracks | $exact duplicada(s), $possible possível(is) | $locations origem(ns) dispersa(s) em $sourceFolders pasta(s) | $($Audit.AnalysisFileCount) arquivo(s) de análise • $comparison"
     }else{
-        $AuditTotalLabel.Text='TRACKS NA COLEÇÃO';$AuditMissingLabel.Text='SEM ARQUIVO FÍSICO';$AuditQualityLabel.Text='QUALIDADE SUSPEITA';$AuditDataLabel.Text='DADOS / ANÁLISE FALTANTES';$AuditDuplicateLabel.Text='DUPLICATAS / POSSÍVEIS';$AuditReadOnlyText.Text='A verificação é somente leitura. Nenhuma alteração é aplicada automaticamente.'
+        $AuditTotalLabel.Text='TRACKS NA COLEÇÃO';$AuditMissingLabel.Text='SEM ARQUIVO FÍSICO';$AuditQualityLabel.Text='QUALIDADE PARA REVISAR';$AuditDataLabel.Text='DADOS / ANÁLISE FALTANTES';$AuditDuplicateLabel.Text='DUPLICATAS / POSSÍVEIS';$AuditReadOnlyText.Text='A verificação é somente leitura. Nenhuma alteração é aplicada automaticamente.'
         $unavailable=if($Audit.PSObject.Properties['UnavailableFiles']){[int]$Audit.UnavailableFiles}else{0};$availability=if($unavailable){" | $unavailable não verificada(s): unidade indisponível"}else{''}
-        $RekordboxSummaryText.Text="$($Audit.Total) tracks e $($Audit.Playlists) playlists | $exact duplicada(s), $possible possível(is) | $locations origem(ns) dispersa(s) em $sourceFolders pasta(s)$availability"
+        $RekordboxSummaryText.Text="$($Audit.Total) tracks e $($Audit.Playlists) playlists | $exact duplicada(s), $possible possível(is) | $locations origem(ns) dispersa(s) em $sourceFolders pasta(s)$availability • $comparison"
     }
-    $ExportRekordboxAuditButton.IsEnabled=$true;Update-RekordboxAuditView;Update-ContextInformation
+    $ExportRekordboxAuditButton.IsEnabled=$true;$PrepareSetButton.IsEnabled=(@($Audit.Rows|Where-Object{$_.PlaylistNames -and @($_.PlaylistNames).Count}).Count-gt0);Update-RekordboxAuditView;Update-ContextInformation
+}
+
+function Show-PrepareSetDialog {
+    if(-not$script:RekordboxAudit){return}
+    $playlists=@($script:RekordboxAudit.Rows|ForEach-Object{@($_.PlaylistNames)}|Where-Object{$_}|Select-Object -Unique|Sort-Object)
+    if(-not$playlists.Count){Show-Message 'Nenhuma playlist foi encontrada nesta auditoria.' 'Preparar set';return}
+    [xml]$xaml=@'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Width="760" Height="620" WindowStartupLocation="CenterOwner" WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" Background="#171613" FontFamily="Segoe UI" Foreground="#171613">
+ <Border BorderBrush="#171613" BorderThickness="1" Background="#D5D1C8"><Grid><Grid.RowDefinitions><RowDefinition Height="46"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="64"/></Grid.RowDefinitions>
+  <Border Background="#171613" Padding="16,0"><TextBlock Text="PREPARAR SET" Foreground="#F2F0EA" FontWeight="Bold" VerticalAlignment="Center"/></Border>
+  <StackPanel Grid.Row="1" Margin="20,18,20,12"><TextBlock Text="QUAL PLAYLIST VOCÊ VAI TOCAR?" FontSize="16" FontWeight="Bold"/><TextBlock Text="O CRIVO procura bloqueios confirmados e pontos que merecem revisão. O resultado não substitui ouvir as tracks nem testar o pendrive no equipamento." Foreground="#57534C" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,12"/><ComboBox x:Name="PlaylistCombo" Height="34"/></StackPanel>
+  <Border Grid.Row="2" Margin="20,0,20,12" Background="#E5E2DA" BorderBrush="#969188" BorderThickness="1" Padding="16"><ScrollViewer VerticalScrollBarVisibility="Auto"><TextBlock x:Name="ResultText" Text="Escolha uma playlist e clique em CONFERIR SET." TextWrapping="Wrap" FontSize="12" LineHeight="20"/></ScrollViewer></Border>
+  <Grid Grid.Row="3" Margin="20,10,20,18"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="130"/><ColumnDefinition Width="8"/><ColumnDefinition Width="145"/></Grid.ColumnDefinitions><Button x:Name="CloseButton" Grid.Column="1" Content="FECHAR"/><Button x:Name="CheckButton" Grid.Column="3" Content="CONFERIR SET" Background="#171613" Foreground="#F2F0EA" FontWeight="Bold"/></Grid>
+ </Grid></Border>
+</Window>
+'@
+    $reader=New-Object Xml.XmlNodeReader $xaml;$dialog=[Windows.Markup.XamlReader]::Load($reader);$dialog.Owner=$window;$combo=$dialog.FindName('PlaylistCombo');$resultText=$dialog.FindName('ResultText');$combo.ItemsSource=$playlists;$combo.SelectedIndex=0
+    $dialog.FindName('CloseButton').Add_Click({$dialog.Close()})
+    $dialog.FindName('CheckButton').Add_Click({
+        $playlist=[string]$combo.SelectedItem;$readiness=Get-CrivoSetReadiness -Rows @($script:RekordboxAudit.Rows) -PlaylistName $playlist
+        $headline=([string]$readiness.Status).ToUpperInvariant()
+        $lines=New-Object Collections.Generic.List[string];$lines.Add($headline);$lines.Add('');$lines.Add("$($readiness.TrackCount) track(s) na playlist • $($readiness.BlockerCount) bloqueio(s) • $($readiness.WarningCount) ponto(s) para revisar • $($readiness.InformationCount) informação(ões)")
+        if($readiness.BlockerCount){$lines.Add('');$lines.Add('BLOQUEIOS');foreach($row in @($readiness.Blockers|Select-Object -First 12)){$lines.Add("• $($row.Title) — $($row.Issues)")}}
+        if($readiness.WarningCount){$lines.Add('');$lines.Add('REVISAR');foreach($row in @($readiness.Warnings|Select-Object -First 12)){$lines.Add("• $($row.Title) — $($row.Issues)")}}
+        $lines.Add('');$lines.Add('Antes de tocar: ouça as versões corretas, confira transições importantes e teste o dispositivo no equipamento real.')
+        $resultText.Text=$lines -join "`n"
+    })
+    [void]$dialog.ShowDialog()
 }
 
 function Set-AuditMode {
@@ -1039,8 +1518,10 @@ function Select-RekordboxAuditUsb {
 
 function Update-RekordboxAuditView {
     if(-not$script:RekordboxAudit){return};$filter=[string](Get-SelectedTag $AuditFilterCombo);$search=$AuditSearchText.Text.Trim();$rows=@($script:RekordboxAudit.Rows)
-    if($filter -eq 'Problems'){$rows=@($rows|Where-Object{$_.IssueCount -gt 0})}elseif($filter -eq 'Missing'){$rows=@($rows|Where-Object{$_.IssueCategories -match '(^|;)Missing(;|$)'})}elseif($filter -eq 'Unavailable'){$rows=@($rows|Where-Object{$_.IssueCategories -match '(^|;)Unavailable(;|$)'})}elseif($filter -eq 'Quality'){$rows=@($rows|Where-Object{$_.IssueCategories -match '(^|;)Quality(;|$)'})}elseif($filter -eq 'Metadata'){$rows=@($rows|Where-Object{$_.IssueCategories -match '(^|;)Metadata(;|$)'})}elseif($filter -eq 'Analysis'){$rows=@($rows|Where-Object{$_.IssueCategories -match '(^|;)Analysis(;|$)'})}elseif($filter -eq 'Duplicates'){$rows=@($rows|Where-Object{$_.IssueCategories -match '(^|;)(Duplicate|PossibleDuplicate)(;|$)'})}elseif($filter -eq 'Location'){$rows=@($rows|Where-Object{$_.IssueCategories -match '(^|;)Location(;|$)'})}elseif($filter -eq 'Structure'){$rows=@($rows|Where-Object{$_.IssueCategories -match '(^|;)Structure(;|$)'})}
-    if($search){$rows=@($rows|Where-Object{([string]$_.Title).IndexOf($search,[StringComparison]::OrdinalIgnoreCase) -ge 0})};$RekordboxAuditGrid.ItemsSource=$rows;$EditAuditMetadataButton.IsEnabled=$false;$ReviewAuditButton.IsEnabled=$false
+    $ignored=@($script:Settings.AuditIgnoredPaths|ForEach-Object{([string]$_).Trim().ToLowerInvariant()}|Where-Object{$_})
+    foreach($row in $rows){$key=([string]$row.Location).Trim().ToLowerInvariant();$row|Add-Member NoteProperty IsIgnored ($ignored -contains $key) -Force}
+    if($filter -eq 'Problems'){$rows=@($rows|Where-Object{$_.IssueCount -gt 0 -and -not$_.IsIgnored})}elseif($filter -eq 'Ignored'){$rows=@($rows|Where-Object{$_.IsIgnored})}elseif($filter -eq 'Missing'){$rows=@($rows|Where-Object{$_.IssueCategories -match '(^|;)Missing(;|$)'})}elseif($filter -eq 'Unavailable'){$rows=@($rows|Where-Object{$_.IssueCategories -match '(^|;)Unavailable(;|$)'})}elseif($filter -eq 'Quality'){$rows=@($rows|Where-Object{$_.IssueCategories -match '(^|;)Quality(;|$)'})}elseif($filter -eq 'Preference'){$rows=@($rows|Where-Object{$_.IssueCategories -match '(^|;)Preference(;|$)'})}elseif($filter -eq 'Metadata'){$rows=@($rows|Where-Object{$_.IssueCategories -match '(^|;)Metadata(;|$)'})}elseif($filter -eq 'EssentialMetadata'){$rows=@($rows|Where-Object{$_.IssueCategories -match '(^|;)EssentialMetadata(;|$)'})}elseif($filter -eq 'OptionalMetadata'){$rows=@($rows|Where-Object{$_.IssueCategories -match '(^|;)OptionalMetadata(;|$)'})}elseif($filter -eq 'Analysis'){$rows=@($rows|Where-Object{$_.IssueCategories -match '(^|;)Analysis(;|$)'})}elseif($filter -eq 'Duplicates'){$rows=@($rows|Where-Object{$_.IssueCategories -match '(^|;)(Duplicate|PossibleDuplicate)(;|$)'})}elseif($filter -eq 'Location'){$rows=@($rows|Where-Object{$_.IssueCategories -match '(^|;)Location(;|$)'})}elseif($filter -eq 'Structure'){$rows=@($rows|Where-Object{$_.IssueCategories -match '(^|;)Structure(;|$)'})}
+    if($search){$rows=@($rows|Where-Object{("$($_.Title) $($_.Artist) $($_.PlaylistDisplay) $($_.Issues) $($_.Location)").IndexOf($search,[StringComparison]::OrdinalIgnoreCase) -ge 0})};$RekordboxAuditGrid.ItemsSource=$rows;$EditAuditMetadataButton.IsEnabled=$false;$AuditIgnoreButton.IsEnabled=$false;$ReviewAuditButton.IsEnabled=$false
 }
 
 function Invoke-RekordboxIntegrationAudit {
@@ -1049,6 +1530,7 @@ function Invoke-RekordboxIntegrationAudit {
         Set-Status 'Pyrekordbox está lendo o master.db…' 10;Pump-Ui;$script:RekordboxLibrary=Get-RekordboxDatabaseLibrary -Path $path
         $progressAction=New-UiProgressAction -Message {param($current,$total,$name) "Verificando track $current de $total • $name"} -Percent {param($current,$total) 20+[int][Math]::Round(($current/[Math]::Max(1,$total))*75)}
         $script:RekordboxLibraryAudit=Get-RekordboxAudit -Library $script:RekordboxLibrary -Settings $script:Settings -OnProgress $progressAction;$script:RekordboxAudit=$script:RekordboxLibraryAudit
+        Register-CrivoTrackEvents -RegistryPath $script:TrackRegistryPath -Event RekordboxExported -Items @($script:RekordboxLibraryAudit.Rows|Where-Object{$_.TrackID})
         Show-AuditResult $script:RekordboxLibraryAudit;Set-Status 'Auditoria da biblioteca concluída' 100
     }catch{$script:RekordboxLibraryAudit=$null;Clear-AuditDisplay;Write-AppLog -Message $_.Exception.ToString() -Level ERROR;Show-Message $_.Exception.Message 'Falha ao ler o banco do Rekordbox' Error}
 }
@@ -1058,15 +1540,32 @@ function Invoke-RekordboxUsbIntegrityAudit {
     try{
         Set-Status 'Lendo a estrutura do dispositivo…' 5;Pump-Ui
         $progressAction=New-UiProgressAction -Message {param($current,$total,$name) "Verificando arquivo $current de $total • $name"} -Percent {param($current,$total) 10+[int][Math]::Round(($current/[Math]::Max(1,$total))*80)}
-        $script:RekordboxUsbAudit=Get-RekordboxUsbAudit -Root $path -Settings $script:Settings -OnProgress $progressAction;Show-AuditResult $script:RekordboxUsbAudit;Set-Status 'Integridade do pendrive verificada' 100
+        $script:RekordboxUsbAudit=Get-RekordboxUsbAudit -Root $path -Settings $script:Settings -OnProgress $progressAction
+        Register-CrivoTrackEvents -RegistryPath $script:TrackRegistryPath -Event UsbExported -Items @($script:RekordboxUsbAudit.Rows|Where-Object{$_.Codec-and$_.Location})
+        Show-AuditResult $script:RekordboxUsbAudit;Set-Status 'Integridade do pendrive verificada' 100
     }catch{$script:RekordboxUsbAudit=$null;Clear-AuditDisplay;Write-AppLog -Message $_.Exception.ToString() -Level ERROR;Show-Message $_.Exception.Message 'Falha ao verificar o pendrive' Error}
 }
 
 function Update-AuditSelectionButtons {
-    $selected=@($RekordboxAuditGrid.SelectedItems);$ReviewAuditButton.IsEnabled=($selected.Count -gt 0);$EditAuditMetadataButton.IsEnabled=$false
+    $selected=@($RekordboxAuditGrid.SelectedItems);$ReviewAuditButton.IsEnabled=($selected.Count -gt 0);$AuditIgnoreButton.IsEnabled=($selected.Count -gt 0);$EditAuditMetadataButton.IsEnabled=$false
+    $AuditIgnoreButton.Content=if($selected.Count -gt 0 -and @($selected|Where-Object{$_.IsIgnored}).Count -eq $selected.Count){'VOLTAR A MOSTRAR'}else{'IGNORAR AVISO'}
     if($selected.Count -ne 1){return};$row=$selected[0];$path=[string]$row.Location
     if(-not$path -or -not(Test-Path -LiteralPath $path -PathType Leaf)){return}
     $extension=[IO.Path]::GetExtension($path).ToLowerInvariant();$EditAuditMetadataButton.IsEnabled=(@($script:Settings.AudioExtensions|ForEach-Object{$_.ToLowerInvariant()}) -contains $extension)
+}
+
+function Toggle-SelectedAuditIgnored {
+    $selected=@($RekordboxAuditGrid.SelectedItems);if(-not$selected.Count){return}
+    $current=[Collections.Generic.List[string]]::new();foreach($path in @($script:Settings.AuditIgnoredPaths)){if(-not[string]::IsNullOrWhiteSpace([string]$path)){$current.Add(([string]$path).Trim())}}
+    $allIgnored=(@($selected|Where-Object{$_.IsIgnored}).Count -eq $selected.Count)
+    foreach($row in $selected){
+        $path=([string]$row.Location).Trim();if(-not$path){continue}
+        for($i=$current.Count-1;$i-ge 0;$i--){if($current[$i].Equals($path,[StringComparison]::OrdinalIgnoreCase)){$current.RemoveAt($i)}}
+        if(-not$allIgnored){$current.Add($path)}
+    }
+    $script:Settings.AuditIgnoredPaths=@($current|Select-Object -Unique);Save-Settings;Update-RekordboxAuditView
+    $action=if($allIgnored){'voltaram a aparecer nas pendências'}else{'foram ocultados das pendências'}
+    Show-Message "$($selected.Count) aviso(s) $action.`n`nNenhum arquivo ou dado do Rekordbox foi alterado." 'Auditoria'
 }
 
 function Show-AuditMetadataEditor {
@@ -1178,6 +1677,11 @@ function Edit-SelectedOrganizeMetadata {
 
 function Show-AuditSelectionReview {
     $selected=@($RekordboxAuditGrid.SelectedItems);if(-not$selected.Count){Show-Message 'Selecione uma ou mais linhas da lista.' 'Revisar auditoria';return}
+    if($selected.Count-eq 2 -and @($selected|Where-Object{$_.IssueCategories-match'Duplicate'}).Count-eq 2){
+        $left=$selected[0];$right=$selected[1]
+        $comparison="TRACK 1`n$($left.Title) — $($left.Artist)`n$($left.Codec) • $($left.Bitrate) kbps • $([math]::Round(([int64]$left.FileSize/1MB),2)) MB`n$($left.Location)`n`nTRACK 2`n$($right.Title) — $($right.Artist)`n$($right.Codec) • $($right.Bitrate) kbps • $([math]::Round(([int64]$right.FileSize/1MB),2)) MB`n$($right.Location)`n`nO CRIVO não excluirá nenhuma delas. Confirme versão, remix, duração, qualidade e uso em playlists antes de decidir."
+        Show-Message $comparison 'Comparar possíveis duplicatas';return
+    }
     $lines=New-Object Collections.Generic.List[string]
     foreach($row in @($selected|Select-Object -First 12)){
         $action=if($row.IssueCategories -match 'Unavailable'){'desbloquear ou reconectar a unidade e escanear novamente'}elseif($row.IssueCategories -match 'Missing'){'localizar novamente o arquivo no Rekordbox'}elseif($row.IssueCategories -match 'Integrity'){'substituir ou copiar novamente o arquivo'}elseif($row.IssueCategories -match 'Quality'){'comparar com uma fonte de melhor qualidade'}elseif($row.IssueCategories -match 'Metadata'){'revisar os campos de metadata'}elseif($row.IssueCategories -match 'Analysis'){'analisar novamente no Rekordbox e reexportar'}elseif($row.IssueCategories -match 'PossibleDuplicate'){'comparar versão, remix, duração e qualidade antes de decidir'}elseif($row.IssueCategories -match '(^|;)Duplicate(;|$)'){'comparar os caminhos e manter apenas a cópia correta'}elseif($row.IssueCategories -match 'Location'){'consolidar numa pasta gerenciada pelo CRIVO e depois relocalizar pelo Rekordbox'}elseif($row.IssueCategories -match 'Structure'){'reexportar ou reparar o dispositivo pelo Rekordbox'}else{'revisar manualmente'}
@@ -1188,6 +1692,19 @@ function Show-AuditSelectionReview {
 
 function Export-RekordboxIntegrationAuditFile {
     if(-not$script:RekordboxAudit){Show-Message 'Execute a auditoria primeiro.' 'Auditoria';return};$dialog=New-Object Windows.Forms.SaveFileDialog;$dialog.Title='Exportar auditoria';$dialog.Filter='CSV (*.csv)|*.csv|JSON (*.json)|*.json';$suffix=if([string]$script:RekordboxAudit.Mode -eq 'Usb'){'Pendrive'}else{'Rekordbox'};$dialog.FileName="CRIVO-DJ-Auditoria-$suffix.csv";if($dialog.ShowDialog() -ne [Windows.Forms.DialogResult]::OK){return};try{Export-RekordboxAudit -Audit $script:RekordboxAudit -Path $dialog.FileName|Out-Null;if(-not(Test-Path -LiteralPath $dialog.FileName -PathType Leaf) -or (Get-Item -LiteralPath $dialog.FileName).Length -le 0){throw 'O relatório não foi criado no destino escolhido.'};Show-Message "Auditoria exportada e conferida:`n$($dialog.FileName)" 'Auditoria'}catch{Write-AppLog -Message $_.Exception.ToString() -Level ERROR;Show-Message $_.Exception.Message 'Falha ao exportar auditoria' Error}
+}
+
+function Add-UsbHistoryRecord {
+    param([string]$Action,[string]$Result,[string]$Details='')
+    $path=Join-Path (Get-AppDataRoot) 'History\usb.json';$history=@();if(Test-Path -LiteralPath $path -PathType Leaf){try{$history=@(Get-Content -LiteralPath $path -Raw -Encoding UTF8|ConvertFrom-Json)}catch{$history=@()}}
+    $entry=[pscustomobject]@{At=(Get-Date).ToString('o');Action=$Action;Root=[string]$ToolkitUsbPathText.Text;Result=$Result;Details=$Details};$history=@($entry)+@($history|Select-Object -First 99);[IO.Directory]::CreateDirectory((Split-Path $path -Parent))|Out-Null;[IO.File]::WriteAllText($path,($history|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
+}
+
+function Show-UsbHistory {
+    $path=Join-Path (Get-AppDataRoot) 'History\usb.json';if(-not(Test-Path -LiteralPath $path -PathType Leaf)){Show-Message 'Ainda não há operações USB registradas.' 'Histórico USB';return}
+    try{$history=@(Get-Content -LiteralPath $path -Raw -Encoding UTF8|ConvertFrom-Json)}catch{$history=@()};if(-not$history.Count){Show-Message 'Ainda não há operações USB registradas.' 'Histórico USB';return}
+    $lines=@($history|Select-Object -First 15|ForEach-Object{"$(([datetime]$_.At).ToString('dd/MM/yyyy HH:mm')) • $($_.Action)`n$($_.Result) • $($_.Root)`n$($_.Details)"})
+    Show-Message ($lines -join "`n`n") 'Histórico USB'
 }
 
 function Select-ToolkitUsbDevice {
@@ -1202,6 +1719,8 @@ function Select-ToolkitUsbDevice {
     $ToolkitChecksGrid.ItemsSource=@()
     $ToolkitProblemCount.Text='—';$ToolkitAttentionCount.Text='—';$ToolkitUnknownCount.Text='—'
     $ToolkitOverallText.Text='Pronto para verificar'
+    $ToolkitDeviceSummaryText.Text='Dispositivo escolhido; aguardando identificação'
+    $ToolkitFullReadButton.IsEnabled=$false
     $ToolkitExportButton.IsEnabled=$false
     $ToolkitFirstAidButton.IsEnabled=$false
     $ToolkitCompatibilityButton.IsEnabled=$false
@@ -1225,13 +1744,17 @@ function Invoke-ToolkitUsbHealth {
         Set-Status 'KIT DE FERRAMENTAS USB • VERIFICANDO EM MODO SOMENTE LEITURA' 0
         $progressAction=New-UiProgressAction -Message {param($current,$total,$name) "Verificando $current de $total • $name"} -Percent {param($current,$total) [int](($current/[Math]::Max(1,$total))*100)}
         $script:UsbHealthReport=Get-CrivoUsbHealth -Root $path -Settings $script:Settings -OnProgress $progressAction
+        Add-UsbHistoryRecord -Action 'Diagnóstico' -Result ([string]$script:UsbHealthReport.Overall) -Details "$($script:UsbHealthReport.ProblemCount) problema(s), $($script:UsbHealthReport.AttentionCount) atenção, $($script:UsbHealthReport.UnknownCount) não verificado(s)"
         $ToolkitChecksGrid.ItemsSource=@($script:UsbHealthReport.Checks)
         $ToolkitProblemCount.Text=[string]$script:UsbHealthReport.ProblemCount
         $ToolkitAttentionCount.Text=[string]$script:UsbHealthReport.AttentionCount
         $ToolkitUnknownCount.Text=[string]$script:UsbHealthReport.UnknownCount
         $ToolkitOverallText.Text=[string]$script:UsbHealthReport.Overall
+        $device=$script:UsbHealthReport.Device;$label=if([string]::IsNullOrWhiteSpace([string]$device.Label)){'Sem nome'}else{[string]$device.Label};$capacity=if([int64]$device.SizeBytes -gt 0){Format-CrivoByteSize ([int64]$device.SizeBytes)}else{'capacidade não informada'}
+        $ToolkitDeviceSummaryText.Text="$($device.DeviceId) • $label • $($device.FileSystem) • $capacity • $($device.DriveTypeLabel)"
         $ToolkitLimitText.Text=[string]$script:UsbHealthReport.Limitations[0]
         $ToolkitExportButton.IsEnabled=$true
+        $ToolkitFullReadButton.IsEnabled=$true
         $ToolkitCompatibilityButton.IsEnabled=($EquipmentProfileCombo.SelectedItem -ne $null)
         $legacyDatabase=Join-Path $path 'PIONEER\rekordbox\EXPORT.PDB'
         $recoveryHelper=Join-Path $PSScriptRoot 'Tools\CRIVO-UsbRecovery\CRIVO-UsbRecovery.exe'
@@ -1245,12 +1768,37 @@ function Invoke-ToolkitUsbHealth {
         $ToolkitChecksGrid.ItemsSource=@()
         $ToolkitFirstAidButton.IsEnabled=$false
         $ToolkitCompatibilityButton.IsEnabled=$false
+        $ToolkitFullReadButton.IsEnabled=$false
         $ToolkitCreateBackupButton.IsEnabled=$false
         Write-AppLog -Message $_.Exception.ToString() -Level ERROR
         Show-Message $_.Exception.Message 'Falha no diagnóstico do dispositivo' Error
     } finally {
         $ToolkitScanUsbButton.IsEnabled=$true
     }
+}
+
+function Invoke-ToolkitFullReadTest {
+    if(-not$script:UsbHealthReport){Show-Message 'Faça primeiro o diagnóstico do dispositivo.' 'Teste de leitura completa';return}
+    $path=[string]$ToolkitUsbPathText.Text
+    $confirmed=Show-CrivoConfirm -Message "O CRIVO lerá todos os bytes de todos os arquivos sem gravar no dispositivo.`n`nEsse teste pode demorar bastante e não substitui a reprodução das tracks nem mede desgaste físico." -Title 'Teste de leitura completa' -ConfirmText 'INICIAR TESTE' -CancelText 'VOLTAR'
+    if(-not$confirmed){return}
+    try{
+        $ToolkitFullReadButton.IsEnabled=$false;$ToolkitScanUsbButton.IsEnabled=$false
+        $progressAction=New-UiProgressAction -Message {param($current,$total,$name) "Leitura completa $current de $total • $name"} -Percent {param($current,$total) [int](($current/[Math]::Max(1,$total))*100)}
+        $result=Test-CrivoUsbFullRead -Root $path -OnProgress $progressAction
+        Add-UsbHistoryRecord -Action 'Leitura completa' -Result $(if($result.Success){'Concluída'}else{'Falhou'}) -Details "$($result.FileCount) arquivo(s), $($result.FailureCount) falha(s)"
+        $level=if($result.Success){'OK'}else{'Problema'}
+        $summary=if($result.Success){"$($result.FileCount) arquivo(s) e $(Format-CrivoByteSize $result.ReadBytes) puderam ser lidos por completo."}else{"$($result.FailureCount) arquivo(s) falharam durante a leitura completa."}
+        $detail=if($result.Success){'Todos os bytes estavam acessíveis nesta leitura. Isso não garante a condição física futura do dispositivo.'}else{'Crie uma cópia segura imediatamente do que ainda puder ser lido e revise o relatório.'}
+        $check=[pscustomobject]@{Name='Leitura completa dos arquivos';Level=$level;Summary=$summary;Detail=$detail}
+        $script:UsbHealthReport.Checks=@($script:UsbHealthReport.Checks)+$check
+        $script:UsbHealthReport|Add-Member NoteProperty FullRead $result -Force
+        if(-not$result.Success){$script:UsbHealthReport.ProblemCount=[int]$script:UsbHealthReport.ProblemCount+1;$ToolkitProblemCount.Text=[string]$script:UsbHealthReport.ProblemCount;$ToolkitOverallText.Text='Problemas encontrados'}
+        $ToolkitChecksGrid.ItemsSource=@($script:UsbHealthReport.Checks);$ToolkitExportButton.IsEnabled=$true
+        Set-Status 'Teste de leitura completa concluído' 100
+        Show-Message "$summary`n`n$detail" 'Teste de leitura completa'
+    }catch{Write-AppLog -Message $_.Exception.ToString() -Level ERROR;Show-Message $_.Exception.Message 'Falha no teste de leitura completa' Error}
+    finally{$ToolkitFullReadButton.IsEnabled=($null-ne$script:UsbHealthReport);$ToolkitScanUsbButton.IsEnabled=$true}
 }
 
 function Format-CrivoByteSize {
@@ -1288,6 +1836,7 @@ function Invoke-ToolkitCompatibility {
         $CompatibilitySourceText.Text="Fonte oficial: $($profile.SourceTitle) • catálogo revisado em $($script:EquipmentCatalog.ReviewedAt). $($profile.Notes)"
         $ToolkitOpenEquipmentSourceButton.Tag=[string]$profile.SourceUrl
         $ToolkitOpenEquipmentSourceButton.IsEnabled=-not[string]::IsNullOrWhiteSpace([string]$profile.SourceUrl)
+        Add-UsbHistoryRecord -Action 'Compatibilidade' -Result ([string]$script:UsbCompatibilityReport.Overall) -Details ([string]$profile.Name)
         Set-Status "KIT DE FERRAMENTAS USB • COMPATIBILIDADE: $($script:UsbCompatibilityReport.Overall.ToUpperInvariant())" 100
     }catch{
         Write-AppLog -Message $_.Exception.ToString() -Level ERROR
@@ -1333,6 +1882,7 @@ function Invoke-ToolkitSafeBackup {
         $ToolkitCreateBackupButton.IsEnabled=$false;$ToolkitChooseBackupDestinationButton.IsEnabled=$false;$ToolkitChooseUsbButton.IsEnabled=$false
         $progressAction=New-UiProgressAction -Message {param($current,$total,$name);$short=if($name.Length -gt 55){'…'+$name.Substring($name.Length-54)}else{$name};"Cópia segura: $current de $total • $short"} -Percent {param($current,$total) [int](($current/[Math]::Max(1,$total))*100)}
         $result=Invoke-CrivoUsbBackup -Plan $script:UsbBackupPlan -OnProgress $progressAction
+        Add-UsbHistoryRecord -Action 'Cópia segura' -Result 'Validada' -Details "$($result.FileCount) arquivo(s) • $($result.BackupRoot)"
         $ToolkitBackupResultText.Text="Cópia validada: $($result.FileCount) arquivo(s), $($result.VerifiedCount) assinatura(s) conferida(s)."
         Set-Status 'KIT DE FERRAMENTAS USB • CÓPIA SEGURA VALIDADA' 100
         $open=Show-CrivoDialog -Message "A cópia foi criada e validada.`n`n$($result.FileCount) arquivo(s)`n$size`n$($result.VerifiedCount) assinatura(s) digitais conferida(s)`n`nO dispositivo original não foi alterado." -Title 'Cópia segura concluída' -PrimaryText 'ABRIR CÓPIA' -SecondaryText 'FECHAR' -Question
@@ -1438,6 +1988,7 @@ function Show-ToolkitRecoveryReview {
             $recoveryProgressText.Text='Criando a cópia e conferindo os arquivos…';$recoveryProgress.IsIndeterminate=$true;Pump-Ui
             Set-Status 'KIT DE FERRAMENTAS USB • CRIANDO E VALIDANDO A CÓPIA RECUPERADA' 10
             $result=Invoke-CrivoUsbRecoveryCopy -PlanPath $script:UsbRecoveryPlan.PlanPath -DestinationRoot $destination -OnWait {Pump-Ui}
+            Add-UsbHistoryRecord -Action 'Recuperação' -Result 'Cópia recuperada validada' -Details "$($result.created_playlist_count) playlist(s) • $($result.copied_audio_count) áudio(s) • $($result.recovery_root)"
             $recoveryProgress.IsIndeterminate=$false;$recoveryProgress.Value=100;$recoveryProgressText.Text='Cópia recuperada criada e conferida';Pump-Ui
             Set-Status 'KIT DE FERRAMENTAS USB • CÓPIA RECUPERADA VALIDADA' 100
             $dialog.Close();Show-CrivoRecoveryCompletion -Result $result
@@ -1645,10 +2196,13 @@ function Choose-FavoriteFolder {
 
 function Select-HistoryOperation {
     $operations=@(Get-OperationHistory | Where-Object { -not $_.UndoneAt }); if(-not $operations.Count){return $null}
-    $form=New-Object Windows.Forms.Form;$form.Text='Escolha uma execução para desfazer';$form.Width=760;$form.Height=380;$form.StartPosition='CenterParent';$form.Font=New-Object Drawing.Font('Arial',9);$form.BackColor=[Drawing.Color]::FromArgb(195,195,195);$form.ForeColor=[Drawing.Color]::FromArgb(20,20,20)
-    $list=New-Object Windows.Forms.ListBox;$list.Dock='Fill';$list.BackColor=[Drawing.Color]::FromArgb(232,232,232);$list.ForeColor=[Drawing.Color]::FromArgb(20,20,20);foreach($op in $operations){[void]$list.Items.Add(("{0} | {1} | {2} → {3}" -f $op.Date,$op.Action,$op.Source,$op.Destination))};$form.Controls.Add($list)
-    $button=New-Object Windows.Forms.Button;$button.Text='Desfazer selecionada';$button.Dock='Bottom';$button.Height=38;$button.DialogResult='OK';$form.Controls.Add($button);$form.AcceptButton=$button;Set-CrivoFormStyle -Form $form -Title 'Escolher execução para desfazer'
-    if($form.ShowDialog() -eq [Windows.Forms.DialogResult]::OK -and $list.SelectedIndex -ge 0){return $operations[$list.SelectedIndex]}; return $null
+    [xml]$historyXaml=@'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Width="820" Height="470" WindowStartupLocation="CenterOwner" WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" Background="#171613" FontFamily="Segoe UI" Foreground="#171613"><Border BorderBrush="#171613" BorderThickness="1" Background="#D5D1C8"><Grid><Grid.RowDefinitions><RowDefinition Height="46"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="62"/></Grid.RowDefinitions><Border Background="#171613" Padding="16,0"><TextBlock Text="HISTÓRICO DE ORGANIZAÇÕES" Foreground="#F2F0EA" FontWeight="Bold" VerticalAlignment="Center"/></Border><TextBlock Grid.Row="1" Text="Escolha uma organização para ver o que pode ser desfeito. Downloads e playlists do Rekordbox não fazem parte deste histórico." TextWrapping="Wrap" Margin="18,16,18,12"/><ListBox x:Name="HistoryList" Grid.Row="2" Margin="18,0" Background="#E5E2DA" BorderBrush="#777269" FontSize="12"/><StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="14"><Button x:Name="CloseButton" Content="FECHAR" Width="110" Margin="0,0,8,0"/><Button x:Name="UndoSelectedButton" Content="DESFAZER ORGANIZAÇÃO" Width="190" Background="#171613" Foreground="#F2F0EA" FontWeight="Bold"/></StackPanel></Grid></Border></Window>
+'@
+    $reader=New-Object Xml.XmlNodeReader $historyXaml;$dialog=[Windows.Markup.XamlReader]::Load($reader);$dialog.Owner=$window;$list=$dialog.FindName('HistoryList')
+    foreach($op in $operations){$action=if($op.Action-eq'Move'){'Moveu arquivos'}elseif($op.Action-eq'Metadata'){'Editou dados'}else{'Copiou arquivos'};$count=if($op.PSObject.Properties['Counts']){[int]$op.Counts.Total}else{@($op.Items).Count};$date=try{([datetime]$op.Date).ToString('dd/MM/yyyy HH:mm')}catch{[string]$op.Date};$entry=[pscustomobject]@{Operation=$op;Display="$date  •  $action  •  $count track(s)`n$($op.Source)  →  $($op.Destination)"};$item=New-Object Windows.Controls.ListBoxItem;$item.Content=$entry.Display;$item.Tag=$entry.Operation;$item.Padding='9';[void]$list.Items.Add($item)}
+    $dialog.FindName('CloseButton').Add_Click({$dialog.DialogResult=$false;$dialog.Close()});$dialog.FindName('UndoSelectedButton').Add_Click({if($list.SelectedItem){$dialog.DialogResult=$true;$dialog.Close()}})
+    if($dialog.ShowDialog() -and $list.SelectedItem){return $list.SelectedItem.Tag};return $null
 }
 
 function Load-SourceFolder {
@@ -1695,7 +2249,16 @@ $ApplyButton.Add_Click({ Invoke-CurrentPlan })
 $SearchText.Add_TextChanged({ Refresh-PreviewFilter })
 $OrganizerListFilterCombo.Add_SelectionChanged({ Refresh-PreviewFilter })
 $EditTrackMetadataButton.Add_Click({Edit-SelectedOrganizeMetadata})
+$SaveOrganizerProfileButton.Add_Click({Save-CurrentOrganizerProfile})
+$OrganizerProfileCombo.Add_SelectionChanged({Apply-OrganizerProfile})
 $PreviewGrid.Add_SelectionChanged({Update-OrganizeMetadataButton})
+$ChooseRekordboxOrganizerDatabaseButton.Add_Click({Select-RekordboxOrganizerDatabase})
+$ScanRekordboxOrganizerButton.Add_Click({Read-RekordboxOrganizerLibrary})
+$RekordboxOrganizerSourceCombo.Add_SelectionChanged({if($script:RekordboxOrganizerLibrary){Refresh-RekordboxOrganizerFilter}})
+$RekordboxOrganizerSearchText.Add_TextChanged({if($script:RekordboxOrganizerLibrary){Refresh-RekordboxOrganizerFilter}})
+$RekordboxOrganizerFilterCombo.Add_SelectionChanged({if($script:RekordboxOrganizerLibrary){Refresh-RekordboxOrganizerFilter}})
+$RekordboxOrganizerModeCombo.Add_SelectionChanged({Sync-RekordboxOrganizerMode})
+$CreateRekordboxBpmPlaylistsButton.Add_Click({Create-RekordboxBpmPlaylists})
 
 $UndoButton.Add_Click({
     $operation = Select-HistoryOperation
@@ -1706,9 +2269,9 @@ $UndoButton.Add_Click({
     }
 })
 $OpenHistoryButton.Add_Click({
-    $history=@(Get-OperationHistory); if(-not $history.Count){Show-Message 'Ainda não há execuções registradas.';return}
-    $text=@($history | Select-Object -First 20 | ForEach-Object { $count=if($_.PSObject.Properties['Counts']){$_.Counts.Total}else{@($_.Items).Count}; "$($_.Date) | $($_.Action) | $count track(s) | $($_.Destination)" }) -join "`n"
-    Show-Message $text 'Histórico de execuções'
+    $history=@(Get-OperationHistory|Where-Object{-not$_.UndoneAt});if(-not$history.Count){Show-Message 'Ainda não há organizações que possam ser desfeitas.' 'Histórico de organizações';return}
+    $operation=Select-HistoryOperation;if(-not$operation){return};$count=if($operation.PSObject.Properties['Counts']){[int]$operation.Counts.Total}else{@($operation.Items).Count};$effect=if($operation.Action-eq'Move'){'Os arquivos serão devolvidos às pastas de origem.'}elseif($operation.Action-eq'Metadata'){'Os dados anteriores das tracks serão restaurados.'}else{'As cópias criadas serão removidas; os originais permanecerão intactos.'}
+    if(Show-CrivoConfirm -Message "Organização de $(([datetime]$operation.Date).ToString('dd/MM/yyyy HH:mm'))`n$count track(s)`n`n$effect`n`nArquivos modificados depois da organização serão preservados e informados como conflito." -Title 'Desfazer organização' -ConfirmText 'DESFAZER ORGANIZAÇÃO' -CancelText 'VOLTAR'){$result=@(Undo-Operation -Operation $operation);$errors=@($result|Where-Object Status -in @('Erro','Conflito')).Count;Refresh-UndoState;Show-Message "Organização desfeita.`n`nRestaurados: $($result.Count-$errors)`nConflitos ou erros: $errors`n`nDownloads e playlists do Rekordbox não foram alterados." 'Resultado do desfazer'}
 })
 $SupportCrivoButton.Add_Click({Show-SupportCrivoDialog})
 $RulesButton.Add_Click({Show-RulesDialog})
@@ -1720,13 +2283,22 @@ $FavoritesButton.Add_Click({Choose-FavoriteFolder})
 $DashboardButton2.Add_Click({Show-LibraryDashboard})
 $ExportConfigButton.Add_Click({Export-Configuration}); $ImportConfigButton.Add_Click({Import-Configuration})
 $InboxButton.Add_Click({Open-ODTInbox})
-$ImportInboxButton.Add_Click({if(Import-ODTInbox){$MainTabs.SelectedIndex=1}})
+$ImportInboxButton.Add_Click({if(Import-ODTInbox){$MainTabs.SelectedIndex=2}})
+$DiscoverySourcesButton.Add_Click({Show-DiscoverySources})
+$DiscoverySearchButton.Add_Click({Invoke-CrivoDiscoverySearch -Query $DiscoveryQueryText.Text -Mode 'Radar'})
+$DiscoveryQueryText.Add_TextChanged({if($DiscoveryQueryHint){$DiscoveryQueryHint.Visibility=if([string]::IsNullOrWhiteSpace($DiscoveryQueryText.Text)){'Visible'}else{'Collapsed'}}})
+$DiscoveryQueryText.Add_KeyDown({param($s,$e);if($e.Key -eq [Windows.Input.Key]::Enter){Invoke-CrivoDiscoverySearch -Query $DiscoveryQueryText.Text -Mode 'Radar';$e.Handled=$true}})
+$DiscoveryDigButton.Add_Click({$DiscoveryQueryText.Text=$DiscoveryDigQueryText.Text;$DiscoveryModeTabs.SelectedIndex=0;Invoke-CrivoDiscoverySearch -Query $DiscoveryDigQueryText.Text -Mode 'Garimpo'})
+$DiscoveryPreviewButton.Add_Click({Invoke-DiscoveryPreview})
+$DiscoverySendToDownloadButton.Add_Click({Send-DiscoverySelectionToDownload})
+$DiscoveryResultsGrid.Add_SelectionChanged({$item=$DiscoveryResultsGrid.SelectedItem;if($item){$DiscoveryPreviewButton.Content=if(-not[string]::IsNullOrWhiteSpace([string]$item.PreviewUrl)){'PRÉ-ESCUTA'}elseif(-not[string]::IsNullOrWhiteSpace([string]$item.SourceUrl)){'OUVIR NA FONTE'}else{'SEM PRÉVIA'}}})
 $StartDownloadButton.Add_Click({Start-DownloadUrls})
+$DownloadSettingsButton.Add_Click({Show-DownloadSettingsDialog})
 $AddDownloadLinkButton.Add_Click({if((Add-DownloadLinksToGrid -Text $DownloadUrlText.Text)-gt 0){$DownloadUrlText.Clear()}})
 $DownloadUrlText.Add_KeyDown({param($s,$e);if($e.Key -eq [Windows.Input.Key]::Enter){if((Add-DownloadLinksToGrid -Text $DownloadUrlText.Text)-gt 0){$DownloadUrlText.Clear()};$e.Handled=$true}})
 $RemoveDownloadButton.Add_Click({Remove-SelectedDownloadsFromGrid})
 $ChooseDownloadDestinationButton.Add_Click({$selected=Select-Folder 'Escolha onde as tracks baixadas serão salvas' (Get-ODTDownloadPath);if($selected){if(-not$script:Settings.Acquisition.PSObject.Properties['DownloadPath']){$script:Settings.Acquisition|Add-Member NoteProperty DownloadPath $selected}else{$script:Settings.Acquisition.DownloadPath=$selected};Save-Settings;$DownloadDestinationText.Text=$selected;$updated=Sync-PendingDownloadDestination -Path $selected;Update-ContextInformation;if($updated){$DownloadStatusText.Text="Destino atualizado para $updated item(ns) que ainda não começaram."}}})
-$ClearDownloadsButton.Add_Click({for($i=$script:DownloadQueue.Count-1;$i -ge 0;$i--){if($script:DownloadQueue[$i].Status -in @('Concluido','Expandida')){$script:DownloadQueue.RemoveAt($i)}};$DownloadQueueGrid.Items.Refresh();Update-ContextInformation})
+$ClearDownloadsButton.Add_Click({for($i=$script:DownloadQueue.Count-1;$i -ge 0;$i--){if($script:DownloadQueue[$i].Status -in @('Concluido','Expandida')){$script:DownloadQueue.RemoveAt($i)}};$DownloadQueueGrid.Items.Refresh();Save-DownloadSession;Update-ContextInformation})
 $DownloadQueueGrid.Add_PreviewDragOver({param($s,$e);$hasLink=$e.Data.GetDataPresent([Windows.DataFormats]::UnicodeText) -or $e.Data.GetDataPresent([Windows.DataFormats]::Text) -or $e.Data.GetDataPresent('UniformResourceLocatorW') -or $e.Data.GetDataPresent('UniformResourceLocator');if($hasLink){$e.Effects=[Windows.DragDropEffects]::Copy}else{$e.Effects=[Windows.DragDropEffects]::None};$e.Handled=$true})
 $DownloadQueueGrid.Add_PreviewDrop({param($s,$e);Add-DroppedDownloadLinks -EventArgs $e;$e.Handled=$true})
 $DownloadQueueGrid.Add_PreviewKeyDown({param($s,$e);if($e.Key -eq [Windows.Input.Key]::Delete){Remove-SelectedDownloadsFromGrid;$e.Handled=$true}})
@@ -1740,12 +2312,17 @@ $ChooseAuditUsbButton.Add_Click({Select-RekordboxAuditUsb})
 $AuditUsbButton.Add_Click({Invoke-RekordboxUsbIntegrityAudit})
 $ExportRekordboxAuditButton.Add_Click({Export-RekordboxIntegrationAuditFile})
 $EditAuditMetadataButton.Add_Click({Edit-SelectedAuditMetadata})
+$AuditQualityProfileButton.Add_Click({Show-AuditQualityProfileDialog})
+$PrepareSetButton.Add_Click({Show-PrepareSetDialog})
+$AuditIgnoreButton.Add_Click({Toggle-SelectedAuditIgnored})
 $ReviewAuditButton.Add_Click({Show-AuditSelectionReview})
 $AuditSearchText.Add_TextChanged({Update-RekordboxAuditView})
 $AuditFilterCombo.Add_SelectionChanged({Update-RekordboxAuditView})
 $RekordboxAuditGrid.Add_SelectionChanged({Update-AuditSelectionButtons})
 $ToolkitChooseUsbButton.Add_Click({Select-ToolkitUsbDevice})
+$ToolkitUsbHistoryButton.Add_Click({Show-UsbHistory})
 $ToolkitScanUsbButton.Add_Click({Invoke-ToolkitUsbHealth})
+$ToolkitFullReadButton.Add_Click({Invoke-ToolkitFullReadTest})
 $ToolkitExportButton.Add_Click({Export-ToolkitUsbHealth})
 $ToolkitFirstAidButton.Add_Click({Show-ToolkitRecoveryReview})
 $ToolkitCompatibilityButton.Add_Click({Invoke-ToolkitCompatibility})
@@ -1772,11 +2349,18 @@ $PreviewGrid.Add_CellEditEnding({
 })
 $window.Add_DragOver({param($s,$e);if($e.Data.GetDataPresent([Windows.DataFormats]::FileDrop)){$e.Effects=[Windows.DragDropEffects]::Copy}else{$e.Effects=[Windows.DragDropEffects]::None};$e.Handled=$true})
 $window.Add_Drop({param($s,$e);$paths=@($e.Data.GetData([Windows.DataFormats]::FileDrop));if($paths.Count -and (Test-Path -LiteralPath $paths[0] -PathType Container)){Load-SourceFolder -Path $paths[0]}})
-$window.Add_PreviewKeyDown({param($s,$e);if($MainTabs.SelectedIndex -eq 0 -and -not$DownloadUrlText.IsKeyboardFocusWithin -and $e.Key -eq [Windows.Input.Key]::V -and [Windows.Input.Keyboard]::Modifiers.HasFlag([Windows.Input.ModifierKeys]::Control)){try{if([Windows.Clipboard]::ContainsText()){if((Add-DownloadLinksToGrid -Text ([Windows.Clipboard]::GetText())) -gt 0){$e.Handled=$true}}}catch{Write-AppLog -Message $_.Exception.ToString() -Level WARN}}})
-$MainTabs.Add_SelectionChanged({param($s,$e);if($e.OriginalSource -eq $MainTabs){Update-ContextInformation}})
+$window.Add_PreviewKeyDown({param($s,$e);if($MainTabs.SelectedIndex -eq 1 -and -not$DownloadUrlText.IsKeyboardFocusWithin -and $e.Key -eq [Windows.Input.Key]::V -and [Windows.Input.Keyboard]::Modifiers.HasFlag([Windows.Input.ModifierKeys]::Control)){try{if([Windows.Clipboard]::ContainsText()){if((Add-DownloadLinksToGrid -Text ([Windows.Clipboard]::GetText())) -gt 0){$e.Handled=$true}}}catch{Write-AppLog -Message $_.Exception.ToString() -Level WARN}}})
+$MainTabs.Add_SelectionChanged({param($s,$e);if($null -ne $e -and [object]::ReferenceEquals($e.OriginalSource,$MainTabs)){Update-ContextInformation}})
 $window.Add_Activated({Update-ContextInformation})
+$window.Add_Closing({try{Save-DownloadSession}catch{}})
 
 $DownloadQueueGrid.ItemsSource=$script:DownloadQueue
+Restore-DownloadSession
+$DiscoveryResultsGrid.ItemsSource=$script:DiscoveryResults
+$DiscoveryFollowGrid.ItemsSource=$script:DiscoveryFollowed
+$RekordboxOrganizerGrid.ItemsSource=$script:RekordboxOrganizerRows
+Refresh-OrganizerProfiles
+try{$RekordboxOrganizerDatabaseText.Text=Get-RekordboxDatabasePath}catch{$RekordboxOrganizerDatabaseText.Text='master.db não localizado — clique em Escolher'}
 $script:DownloadTimer=New-Object Windows.Threading.DispatcherTimer;$script:DownloadTimer.Interval=[TimeSpan]::FromMilliseconds(700)
 $script:DownloadTimer.Add_Tick({
     try{
@@ -1817,19 +2401,22 @@ $script:DownloadTimer.Add_Tick({
                     elseif($resolvedSource.Status -eq 'Buscando fonte'){$resolvedSource.ProgressValue=[Math]::Min(25,[int]$resolvedSource.ProgressValue+1);$resolvedSource.Progress="$($resolvedSource.ProgressValue)%"}
                 }catch{$item.Status='Falhou';$item.Progress='';$item.ProgressValue=0;$item.Detail=$_.Exception.Message;Write-AppLog -Message $_.Exception.ToString() -Level ERROR}
             }
+            Register-CompletedDownloadState -Item $item
+            if(-not$item.PSObject.Properties['TrackState']){Set-DownloadTrackState -Item $item}
         }
         # Resolver e download são independentes do Rekordbox. A auditoria fará a
         # conferência de duplicatas/presença depois, sem bloquear esta fila.
-        foreach($request in $newRequests){if($script:DownloadStartRequested -and $request.IsSelected){$request.Status='Pendente';$request.Progress='0%';$request.ProgressValue=0;$request.Detail='Aguardando vaga para baixar'};$script:DownloadQueue.Add($request)}
+        foreach($request in $newRequests){$duplicate=@($script:DownloadQueue|Where-Object{$_ -ne $request -and $_.PSObject.Properties['Url'] -and [string]$_.Url -eq [string]$request.Url -and $_.Kind -ne 'SpotifyResolver'}).Count;if($duplicate){continue};Set-DownloadTrackState -Item $request;if($script:DownloadStartRequested -and $request.IsSelected){$request.Status='Pendente';$request.Progress='0%';$request.ProgressValue=0;$request.Detail='Aguardando vaga para baixar'};$script:DownloadQueue.Add($request)}
         foreach($container in $resolvedContainers){[void]$script:DownloadQueue.Remove($container)}
         $activeDownloads=@($script:DownloadQueue|Where-Object{$_.Status -in @('Baixando','Buscando fonte')}).Count
         $engine=Get-ODTDownloaderPath;$spotifyEngine=Get-ODTSpotifyResolverPath;$ffmpeg=Get-ODTFFmpegPath
-        for($i=0;$i -lt$script:DownloadQueue.Count -and $activeDownloads -lt 2;$i++){
+        $downloadLimit=[Math]::Max(1,[Math]::Min(3,[int]$script:Settings.Acquisition.ConcurrentDownloads))
+        for($i=0;$i -lt$script:DownloadQueue.Count -and $activeDownloads -lt $downloadLimit;$i++){
             $request=$script:DownloadQueue[$i];if($request.Status -eq 'Pendente' -and -not$request.IsSelected){$request.Status='Pronto';$request.Progress='';$request.Detail='Desmarcada — clique em Iniciar download quando quiser';continue};if($request.Status -ne 'Pendente'){continue}
-            try{$currentRoot=Get-ODTDownloadPath;if(-not(Test-Path -LiteralPath $currentRoot -PathType Container)){[IO.Directory]::CreateDirectory($currentRoot)|Out-Null};$request.OutputFolder=$currentRoot;$initialSource=if($request.PSObject.Properties['Artist'] -and $request.Artist){[string]$request.Artist}else{[string]$request.Source};$provider=if($request.PSObject.Properties['Artist']){[string]$request.Source}else{''};$thumbnail=if($request.PSObject.Properties['Thumbnail']){[string]$request.Thumbnail}else{''};if($request.PSObject.Properties['SpotifySourceUrl'] -and $request.SpotifySourceUrl){$started=Start-ODTSpotifySourceResolver -SpotifyUrl ([string]$request.SpotifySourceUrl) -OutputRoot $currentRoot -SpotifyEnginePath $spotifyEngine -DownloadEnginePath $engine -FFmpegPath $ffmpeg -Quality '320' -Title ([string]$request.Title) -Artist $initialSource -Duration ([string]$request.Duration) -Thumbnail $thumbnail}else{$started=Start-ODTDownload -Url $request.DownloadUrl -DisplayUrl $request.Url -InitialTitle $request.Title -InitialSource $initialSource -Provider $provider -InitialDuration $request.Duration -InitialThumbnail $thumbnail -OutputRoot $currentRoot -EnginePath $engine -FFmpegPath $ffmpeg -Quality '320'};$started.IsSelected=$true;$script:DownloadQueue[$i]=$started;$activeDownloads++}catch{$request.Status='Falhou';$request.Progress='0%';$request.ProgressValue=0;$request.Detail="Não foi possível iniciar no destino selecionado: $($_.Exception.Message)";Write-AppLog -Message $_.Exception.ToString() -Level ERROR}
+            try{$currentRoot=Get-ODTDownloadPath;if(-not(Test-Path -LiteralPath $currentRoot -PathType Container)){[IO.Directory]::CreateDirectory($currentRoot)|Out-Null};$request.OutputFolder=$currentRoot;$initialSource=if($request.PSObject.Properties['Artist'] -and $request.Artist){[string]$request.Artist}else{[string]$request.Source};$provider=if($request.PSObject.Properties['Artist']){[string]$request.Source}else{''};$thumbnail=if($request.PSObject.Properties['Thumbnail']){[string]$request.Thumbnail}else{''};$embedArtwork=[bool]$script:Settings.Acquisition.EmbedArtwork;$embedMetadata=[bool]$script:Settings.Acquisition.EmbedMetadata;if($request.PSObject.Properties['SpotifySourceUrl'] -and $request.SpotifySourceUrl){$started=Start-ODTSpotifySourceResolver -SpotifyUrl ([string]$request.SpotifySourceUrl) -OutputRoot $currentRoot -SpotifyEnginePath $spotifyEngine -DownloadEnginePath $engine -FFmpegPath $ffmpeg -Quality '320' -Title ([string]$request.Title) -Artist $initialSource -Duration ([string]$request.Duration) -Thumbnail $thumbnail -EmbedArtwork $embedArtwork -EmbedMetadata $embedMetadata}else{$started=Start-ODTDownload -Url $request.DownloadUrl -DisplayUrl $request.Url -InitialTitle $request.Title -InitialSource $initialSource -Provider $provider -InitialDuration $request.Duration -InitialThumbnail $thumbnail -OutputRoot $currentRoot -EnginePath $engine -FFmpegPath $ffmpeg -Quality '320' -EmbedArtwork $embedArtwork -EmbedMetadata $embedMetadata};$started.IsSelected=$true;$script:DownloadQueue[$i]=$started;$activeDownloads++}catch{$request.Status='Falhou';$request.Progress='0%';$request.ProgressValue=0;$request.Detail="Não foi possível iniciar no destino selecionado: $($_.Exception.Message)";Write-AppLog -Message $_.Exception.ToString() -Level ERROR}
         }
-        $active=@($script:DownloadQueue|Where-Object{$_.Status -in @('Baixando','Buscando fonte','Analisando','Expandindo','Pendente')}).Count;$done=@($script:DownloadQueue|Where-Object{$_.Status -eq 'Concluido'}).Count;$failed=@($script:DownloadQueue|Where-Object{$_.Status -in @('Falhou','Link privado')}).Count
-        $DownloadQueueGrid.Items.Refresh();$DownloadStatusText.Text="$active em andamento | $done concluído(s) | $failed falha(s)";if($MainTabs.SelectedIndex -eq 0){$StatusText.Text="BAIXAR • $active EM ANDAMENTO • $done CONCLUÍDA(S) • $failed FALHA(S)"};if($active -eq 0 -and -not @($script:DownloadQueue|Where-Object{$_.Status -in @('Buscando fonte','Analisando','Expandindo','Pendente')}).Count){$script:DownloadStartRequested=$false;$script:DownloadTimer.Stop();Update-ContextInformation}
+        $active=@($script:DownloadQueue|Where-Object{$_.Status -in @('Baixando','Buscando fonte','Analisando','Expandindo','Pendente')}).Count;$done=@($script:DownloadQueue|Where-Object{$_.Status -eq 'Concluido'}).Count;$failed=@($script:DownloadQueue|Where-Object{$_.Status -in @('Falhou','Link privado')}).Count;$partial=@($script:DownloadQueue|Where-Object{$_.PSObject.Properties['PlaylistPartial'] -and $_.PlaylistPartial}).Count
+        $DownloadQueueGrid.Items.Refresh();$DownloadStatusText.Text="$active em andamento | $done concluído(s) | $failed falha(s)$(if($partial){' | playlist parcialmente carregada: cole o link novamente para completar'})";Save-DownloadSession;if($MainTabs.SelectedIndex -eq 1){$StatusText.Text="BAIXAR • $active EM ANDAMENTO • $done CONCLUÍDA(S) • $failed FALHA(S)"};if($active -eq 0 -and -not @($script:DownloadQueue|Where-Object{$_.Status -in @('Buscando fonte','Analisando','Expandindo','Pendente')}).Count){$script:DownloadStartRequested=$false;$script:DownloadTimer.Stop();Update-ContextInformation}
     }catch{
         $diagnostic=$_.Exception.ToString()
         if($_.InvocationInfo -and $_.InvocationInfo.PositionMessage){$diagnostic+="`n$($_.InvocationInfo.PositionMessage)"}
@@ -1871,8 +2458,10 @@ Refresh-UndoState
 Update-ODTEnvironmentStatus|Out-Null
 if ($ValidateOnly) {
     if (-not $window.Icon) { throw 'O ícone próprio do CRIVO DJ não foi carregado na janela.' }
-    $tabOrder=@($MainTabs.Items|ForEach-Object{[string]$_.Header}) -join '|';if($tabOrder -ne 'BAIXAR|ORGANIZAR|AUDITORIA|KIT DE FERRAMENTAS USB'){throw "Ordem de abas inválida: $tabOrder"}
-    if(-not$SourceText -or -not$SendRekordboxCheck -or -not$OrganizerPlaylistNameText -or -not$PlaylistNameFromFolderRadio -or -not$PlaylistNameCustomRadio -or -not$TemplateVariablesButton -or -not$OrganizerListFilterCombo -or -not$EditTrackMetadataButton -or -not$AuditLibraryModeButton -or -not$AuditUsbModeButton -or -not$AuditUsbPathText -or -not$AuditFilterCombo -or -not$EditAuditMetadataButton -or -not$ReviewAuditButton -or -not$AuditDuplicateCount -or -not$ToolkitSubTabs -or -not$ToolkitUsbPathText -or -not$ToolkitScanUsbButton -or -not$ToolkitChecksGrid -or -not$ToolkitExportButton -or -not$EquipmentProfileCombo -or -not$ToolkitCompatibilityButton -or -not$CompatibilityChecksGrid -or -not$ToolkitOpenEquipmentSourceButton -or -not$ToolkitBackupDestinationText -or -not$ToolkitCreateBackupButton -or -not$ToolkitRecoveryStatusText -or -not$SystemCheckButton -or -not$ExportDiagnosticButton -or -not$EnvironmentStatusText){throw 'Controles do fluxo Baixar > Organizar > Auditoria > Kit de ferramentas USB não foram carregados.'}
+    $tabOrder=@($MainTabs.Items|ForEach-Object{[string]$_.Header}) -join '|';if($tabOrder -ne 'PESQUISAR|BAIXAR|ORGANIZAR|AUDITORIA|KIT DE FERRAMENTAS USB'){throw "Ordem de abas inválida: $tabOrder"}
+    if(-not$DiscoveryQueryText -or -not$DiscoverySearchButton -or -not$DiscoveryResultsGrid -or -not$DiscoveryPreviewButton -or -not$DiscoverySendToDownloadButton -or -not$DownloadSettingsButton -or -not$OrganizerModeTabs -or -not$RekordboxOrganizerGrid -or -not$ScanRekordboxOrganizerButton -or -not$CreateRekordboxBpmPlaylistsButton -or -not$SourceText -or -not$SendRekordboxCheck -or -not$OrganizerPlaylistNameText -or -not$PlaylistNameFromFolderRadio -or -not$PlaylistNameCustomRadio -or -not$TemplateVariablesButton -or -not$OrganizerListFilterCombo -or -not$EditTrackMetadataButton -or -not$AuditLibraryModeButton -or -not$AuditUsbModeButton -or -not$AuditUsbPathText -or -not$AuditFilterCombo -or -not$EditAuditMetadataButton -or -not$ReviewAuditButton -or -not$AuditDuplicateCount -or -not$ToolkitSubTabs -or -not$ToolkitUsbPathText -or -not$ToolkitScanUsbButton -or -not$ToolkitChecksGrid -or -not$ToolkitExportButton -or -not$EquipmentProfileCombo -or -not$ToolkitCompatibilityButton -or -not$CompatibilityChecksGrid -or -not$ToolkitOpenEquipmentSourceButton -or -not$ToolkitBackupDestinationText -or -not$ToolkitCreateBackupButton -or -not$ToolkitRecoveryStatusText -or -not$SystemCheckButton -or -not$ExportDiagnosticButton -or -not$EnvironmentStatusText){throw 'Controles do fluxo Pesquisar > Baixar > Organizar > Auditoria > Kit de ferramentas USB não foram carregados.'}
+    if(-not$DiscoveryQueryHint -or -not$DiscoveryModeTabs -or -not$DiscoveryDigQueryText){throw 'Os modos e a orientação da Pesquisa não foram carregados.'}
+    $DiscoveryModeTabs.SelectedIndex=1;Pump-Ui;$DiscoveryModeTabs.SelectedIndex=2;Pump-Ui;$DiscoveryModeTabs.SelectedIndex=0;Pump-Ui
     $toolkitOrder=@($ToolkitSubTabs.Items|ForEach-Object{[string]$_.Header}) -join '|';if($toolkitOrder -ne 'DIAGNÓSTICO|CÓPIA SEGURA|RECUPERAÇÃO|COMPATIBILIDADE'){throw "Ordem das ferramentas inválida: $toolkitOrder"}
     if($EquipmentProfileCombo.Items.Count -lt 1){throw 'O catálogo de equipamentos não foi carregado.'}
     $queue=New-Object 'Collections.Generic.Queue[Windows.DependencyObject]';$queue.Enqueue($ToolkitRoot);$lightToolkitText=New-Object Collections.Generic.List[string]
@@ -1880,15 +2469,29 @@ if ($ValidateOnly) {
     if($lightToolkitText.Count){throw "O Kit de ferramentas USB contém texto claro sobre fundo claro: $($lightToolkitText -join ' | ')"}
     if([string]$ToolkitFirstAidButton.Content -ne 'REVISAR RECUPERAÇÃO' -or $ToolkitFirstAidButton.IsEnabled){throw 'A recuperação deve permanecer clara e bloqueada antes da validação do backup.'}
     if($window.Title -ne 'CRIVO DJ por MANELZ0RD'){throw 'O título final do CRIVO DJ não foi aplicado.'}
-    $auditHeaders=@($RekordboxAuditGrid.Columns|ForEach-Object{[string]$_.Header});foreach($header in @('ÁLBUM','GÊNERO','ANO','BPM','TONALIDADE','FORMATO','BITRATE','SAMPLE RATE','PLAYLIST(S)','ANÁLISE','PROBLEMA','DUPLICIDADE','PASTA ORIGEM','NÍVEL','DIAGNÓSTICO','LOCAL')){if($auditHeaders -notcontains $header){throw "A coluna de auditoria '$header' não foi carregada."}}
+    $auditHeaders=@($RekordboxAuditGrid.Columns|ForEach-Object{[string]$_.Header});foreach($header in @('PRIORIDADE','CONFIANÇA','ÁLBUM','GÊNERO','ANO','BPM','TONALIDADE','FORMATO','BITRATE','SAMPLE RATE','PLAYLIST(S)','IMPACTO','ANÁLISE','PROBLEMA','DUPLICIDADE','PASTA ORIGEM','NÍVEL','DIAGNÓSTICO','LOCAL')){if($auditHeaders -notcontains $header){throw "A coluna de auditoria '$header' não foi carregada."}}
+    $organizerModes=@($OrganizerModeTabs.Items|ForEach-Object{[string]$_.Header}) -join '|'
+    if($organizerModes -ne 'ARQUIVOS DO COMPUTADOR / DOWNLOADS ATUAIS|BIBLIOTECA DO REKORDBOX'){throw "Modos de organização inválidos: $organizerModes"}
+    if($ModeGenreBpm.Visibility -ne [Windows.Visibility]::Collapsed -or $ModeGenreBpm.IsEnabled){throw 'A organização de arquivos do computador ainda oferece BPM sem análise do Rekordbox.'}
+    $mockTrack=[pscustomobject]@{TrackID='validation-track';Name='Track validada';Artist='CRIVO';Album='';Genre='House';Year='2026';Bpm='126';Key='';Bitrate=320;SampleRate=44100;Location=(Join-Path $AppRoot 'validation.mp3');Exists=$true;PlaylistNames=@('Validação')}
+    $script:RekordboxOrganizerLibrary=[pscustomobject]@{Tracks=@($mockTrack);Playlists=@()};$RekordboxOrganizerSourceCombo.Items.Clear();$mockAll=New-Object Windows.Controls.ComboBoxItem;$mockAll.Content='Toda a biblioteca';$mockAll.Tag='ALL';$mockAll.IsSelected=$true;[void]$RekordboxOrganizerSourceCombo.Items.Add($mockAll);Refresh-RekordboxOrganizerFilter
+    if($RekordboxOrganizerRows.Count-ne 1 -or $RekordboxOrganizerAnalyzedCount.Text-ne '1'){throw 'A lista de organização por BPM não classificou uma track analisada.'}
+    $validationRow=$script:RekordboxOrganizerRows[0];$validationRow.LastWriteTime=[datetime]'2026-12-03';$validationRow.CreationTime=[datetime]'2026-11-02'
+    if((Get-RekordboxOrganizerGroupName -Track $validationRow -Mode Genre)-ne'House'){throw 'O agrupamento por gênero do Rekordbox falhou.'}
+    if((Get-RekordboxOrganizerGroupName -Track $validationRow -Mode Date)-notmatch'^2026 - 12'){throw 'O agrupamento por data do Rekordbox falhou.'}
+    if((Get-RekordboxOrganizerGroupName -Track $validationRow -Mode DateGenre)-notmatch'House$'){throw 'O agrupamento por data + gênero do Rekordbox falhou.'}
+    if((Get-RekordboxOrganizerGroupName -Track $validationRow -Mode Bpm)-notmatch'BPM'){throw 'O agrupamento por BPM do Rekordbox falhou.'}
+    if((Get-RekordboxOrganizerGroupName -Track $validationRow -Mode GenreBpm)-notmatch'^House.*BPM$'){throw 'O agrupamento por gênero + BPM do Rekordbox falhou.'}
+    if((Get-RekordboxOrganizerGroupName -Track $validationRow -Mode DateBpm)-notmatch'^2026.*BPM$'){throw 'O agrupamento por data + BPM do Rekordbox falhou.'}
+    if((Get-RekordboxOrganizerGroupName -Track $validationRow -Mode DateGenreBpm)-notmatch'House.*BPM$'){throw 'O agrupamento por data + gênero + BPM do Rekordbox falhou.'}
+    $script:RekordboxOrganizerLibrary=$null;$script:RekordboxOrganizerRows.Clear();$RekordboxOrganizerSourceCombo.Items.Clear()
     $ConfigPanel.IsEnabled=$true
-    $ModeGenreBpm.IsChecked=$true; Sync-FolderPattern
-    if ($FolderPatternText.Text -ne '{GENERO} - {BPM_RANGE}') { throw 'O modelo de pasta não acompanhou o critério Gênero + BPM.' }
+    $ModeDateGenre.IsChecked=$true; Sync-FolderPattern
     if ($TemplateVariablesButton.IsEnabled) { throw 'O botão de variáveis ficou disponível sem ativar a personalização.' }
     $CustomizeFolderCheck.IsChecked=$true; Sync-FolderPattern; $FolderPatternText.Text='Minha pesquisa'
     if (-not $TemplateVariablesButton.IsEnabled) { throw 'O botão de variáveis não foi liberado pela personalização.' }
     if (Get-TemplateCriteriaError -Template $FolderPatternText.Text) { throw 'Um nome livre sem variáveis foi recusado.' }
-    $FolderPatternText.Text='Estilo - {GENERO}\Faixa - {BPM_RANGE}'
+    $FolderPatternText.Text='Estilo - {GENERO}\Faixa - {ARTISTA}'
     if (Get-TemplateCriteriaError -Template $FolderPatternText.Text) { throw 'Um modelo personalizado com variáveis foi recusado.' }
     $CustomizeFolderCheck.IsChecked=$false; $ModeDateGenre.IsChecked=$true; Sync-FolderPattern
     if ($ValidationSource) {
@@ -1908,7 +2511,7 @@ if ($ValidateOnly) {
         if (-not (Update-OrganizationPlan)) { throw 'O destino alternativo não calculou a organização.' }
         Write-Output "FOLDER AND DESTINATION FLOW OK: $($script:Tracks.Count) arquivo(s)"
     }
-    foreach($context in @(@(0,'BAIXAR'),@(1,'ORGANIZAR'),@(2,'AUDITORIA'),@(3,'KIT DE FERRAMENTAS USB'))){$MainTabs.SelectedIndex=[int]$context[0];Update-ContextInformation;if(-not$StatusText.Text.StartsWith([string]$context[1])){throw "O rodapé não acompanhou a aba $($context[1])."}}
+    foreach($context in @(@(0,'PESQUISAR'),@(1,'BAIXAR'),@(2,'ORGANIZAR'),@(3,'AUDITORIA'),@(4,'KIT DE FERRAMENTAS USB'))){$MainTabs.SelectedIndex=[int]$context[0];Update-ContextInformation;if(-not$StatusText.Text.StartsWith([string]$context[1])){throw "O rodapé não acompanhou a aba $($context[1])."}}
     $MainTabs.SelectedIndex=0
     Write-Output 'VALIDATION OK'; $window.Close(); return
 }
@@ -1978,7 +2581,7 @@ if($MarketingScreenshots){
     $DownloadQueueGrid.ItemsSource=$demoDownloads
     $DownloadDestinationText.Text='C:\Music\CRIVO DJ\Downloads'
     $DownloadStatusText.Text='2 concluídas • 1 em andamento • 1 pronta para baixar'
-    $MainTabs.SelectedIndex=0;Update-ContextInformation
+    $MainTabs.SelectedIndex=1;Update-ContextInformation
     $StatusText.Text='BAIXAR • 4 TRACKS NA FILA • 1 EM ANDAMENTO'
 
     $window.Show();Pump-Ui
@@ -2005,7 +2608,7 @@ if($MarketingScreenshots){
     $SendRekordboxCheck.IsChecked=$true;$OrganizerPlaylistNameText.Text='Pesquisa Outubro — Organizado'
     $RekordboxExeText.Text='C:\Program Files\rekordbox\rekordbox.exe'
     $ApplyButton.IsEnabled=$true;$EditTrackMetadataButton.IsEnabled=$true
-    $MainTabs.SelectedIndex=1;Update-ContextInformation
+    $MainTabs.SelectedIndex=2;Update-ContextInformation
     $TotalCount.Text='6';$GenreLabel1.Text='TRACKS COM DADOS FALTANTES';$ReadyCount.Text='3';$GenreCounter1.Visibility='Visible'
     $GenreCounter2.Visibility='Collapsed';$GenreCounter3.Visibility='Collapsed'
     $StatusText.Text='ORGANIZAR • 6 TRACKS • PLANO PRONTO PARA REVISÃO'
@@ -2016,6 +2619,27 @@ if($MarketingScreenshots){
     Pump-Ui
     Save-MarketingScreenshot '02-organizar-biblioteca.png'
     Show-AuditMetadataEditor -Row ([pscustomobject]@{Title='Glass Rooms';Artist='Theo Vale';Album='';Genre='Minimal House';Year='';Bpm='128';Key='2A';Location='C:\Music\Pesquisa Outubro\Theo Vale - Glass Rooms.mp3'}) -CapturePath (Join-Path $MarketingOutput 'metadata-editor.png') | Out-Null
+
+    $demoRekordboxOrganize=@(
+        [pscustomobject]@{Selected=$true;Name='Midnight Signal';Artist='Aurora Lines';Bpm=123;Genre='Deep House';PlaylistDisplay='Pesquisa Outubro / Warm Up';BpmStatus='BPM analisado'},
+        [pscustomobject]@{Selected=$true;Name='Low Pressure';Artist='Nilo S.';Bpm=132;Genre='UK Garage';PlaylistDisplay='Pesquisa Outubro / Peak Time';BpmStatus='BPM analisado'},
+        [pscustomobject]@{Selected=$true;Name='Sunday Service (Club Mix)';Artist='Mabel Costa';Bpm=126;Genre='House';PlaylistDisplay='Pesquisa Outubro / Vocals';BpmStatus='BPM analisado'},
+        [pscustomobject]@{Selected=$true;Name='Glass Rooms';Artist='Theo Vale';Bpm=128;Genre='Minimal House';PlaylistDisplay='Pesquisa Outubro / After Hours';BpmStatus='BPM analisado'},
+        [pscustomobject]@{Selected=$true;Name='Soft Focus';Artist='Luma';Bpm=127;Genre='Tech House';PlaylistDisplay='Pesquisa Outubro / Peak Time';BpmStatus='BPM analisado'},
+        [pscustomobject]@{Selected=$true;Name='Afterimage';Artist='Caio Norte';Bpm=0;Genre='House';PlaylistDisplay='Pesquisa Outubro / Opening';BpmStatus='BPM não analisado'}
+    )
+    $OrganizerModeTabs.SelectedIndex=1
+    $RekordboxOrganizerDatabaseText.Text='C:\Users\DJ\AppData\Roaming\Pioneer\rekordbox\master.db'
+    $RekordboxOrganizerSourceCombo.IsEnabled=$true
+    $RekordboxOrganizerSourceCombo.Items.Add((New-Object Windows.Controls.ComboBoxItem -Property @{Content='Pesquisa Outubro';Tag='playlist-demo'})) | Out-Null
+    $RekordboxOrganizerSourceCombo.SelectedIndex=1
+    $RekordboxOrganizerModeCombo.SelectedIndex=6
+    $RekordboxOrganizerGrid.ItemsSource=$demoRekordboxOrganize
+    $RekordboxOrganizerTotalCount.Text='6';$RekordboxOrganizerAnalyzedCount.Text='5';$RekordboxOrganizerMissingCount.Text='1'
+    $RekordboxOrganizerStatusText.Text='6 TRACKS • 5 COM BPM ANALISADO • PRONTO PARA CRIAR PLAYLISTS'
+    $CreateRekordboxBpmPlaylistsButton.IsEnabled=$true
+    Pump-Ui
+    Save-MarketingScreenshot '02b-organizar-rekordbox.png'
 
     $demoAudit=@(
         [pscustomobject]@{Title='Midnight Signal';Artist='Aurora Lines';Album='Night Transit';Genre='Deep House';Year='2026';Bpm='123';Key='8A';Codec='MP3';Bitrate='320';SampleRate='44.1 kHz';PlaylistDisplay='Pesquisa Outubro / Warm Up';Analysis='Completa';IssueType='Saudável';DuplicateType='—';SourceFolder='Pesquisa Outubro';FolderDepth='2';Issues='Nenhum problema encontrado';Location='D:\DJ Library\Deep House\Aurora Lines - Midnight Signal.mp3'},
@@ -2055,7 +2679,7 @@ if($MarketingScreenshots){
     $AuditCollectionCount.Text='7';$AuditMissingCount.Text='1';$AuditQualityCount.Text='1';$AuditDataCount.Text='2';$AuditDuplicateCount.Text='1'
     $AuditFilterCombo.SelectedIndex=0;$ExportRekordboxAuditButton.IsEnabled=$true
     $AuditReadOnlyText.Text='A verificação é somente leitura. Nenhuma alteração é aplicada automaticamente.'
-    $MainTabs.SelectedIndex=2;Update-ContextInformation
+    $MainTabs.SelectedIndex=3;Update-ContextInformation
     $StatusText.Text='AUDITORIA • 7 TRACKS • 5 PONTOS PARA REVISÃO'
     Save-MarketingScreenshot '03-auditoria-rekordbox.png'
 
@@ -2075,7 +2699,7 @@ if($MarketingScreenshots){
     $ToolkitOverallText.Text='Dispositivo utilizável com pontos para revisar'
     $ToolkitLimitText.Text='Diagnóstico concluído em modo somente leitura • 728 tracks verificadas'
     $ToolkitExportButton.IsEnabled=$true
-    $MainTabs.SelectedIndex=3;$ToolkitSubTabs.SelectedIndex=0;Update-ContextInformation
+    $MainTabs.SelectedIndex=4;$ToolkitSubTabs.SelectedIndex=0;Update-ContextInformation
     $StatusText.Text='KIT USB • DIAGNÓSTICO CONCLUÍDO • 3 PONTOS DE ATENÇÃO'
     Save-MarketingScreenshot '04-kit-usb-diagnostico.png'
 
@@ -2129,4 +2753,6 @@ if($MarketingScreenshots){
 
     $window.Close();return
 }
+Set-StartupSplash 92 'CONFERINDO REKORDBOX E DISPOSITIVOS'
+Close-StartupSplash
 $window.ShowDialog() | Out-Null

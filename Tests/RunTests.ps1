@@ -284,6 +284,13 @@ try {
     [void]@(Complete-ODTPlaylistResolver -Resolver $privateResolver)
     Assert-True ($privateResolver.Status -eq 'Link privado' -and $privateResolver.Detail -match '(?i)Compartilhar.*Link de Compartilhamento privado|/s-') '404 de playlist privada do SoundCloud deve orientar o link secreto sem exibir falha genérica'
 
+    # DRM não é falha de rede e não autoriza substituir a track pelo primeiro
+    # resultado de uma busca. A linha deve permanecer clara e a fila continuar.
+    [IO.File]::WriteAllText($resolverOut,'');[IO.File]::WriteAllText($resolverErr,'ERROR: [soundcloud] 2444225736: This video is DRM protected')
+    $drmResolver=$fakeResolver.PSObject.Copy();$drmResolver.Url='https://soundcloud.com/evehive/revolt3';$drmResolver.Status='Analisando';$drmResolver.Progress='10%';$drmResolver.ProgressValue=10;$drmResolver|Add-Member NoteProperty SingleTrack $true -Force;$drmResolver.Process=[pscustomobject]@{HasExited=$true;ExitCode=1};$drmResolver.Process|Add-Member ScriptMethod Refresh {} -Force;$drmResolver.Process|Add-Member ScriptMethod WaitForExit {} -Force
+    $drmTracks=@(Complete-ODTPlaylistResolver -Resolver $drmResolver)
+    Assert-True ($drmTracks.Count -eq 0 -and $drmResolver.Status -eq 'Protegida' -and $drmResolver.Detail -match '(?i)SoundCloud.*protegeu|fonte autorizada') 'DRM do SoundCloud deve ser explicado sem baixar automaticamente outra música'
+
     $hungProcess=[pscustomobject]@{HasExited=$false;ExitCode=0;Killed=$false};$hungProcess|Add-Member ScriptMethod Refresh {} -Force;$hungProcess|Add-Member ScriptMethod Kill {$this.Killed=$true;$this.HasExited=$true} -Force;$hungProcess|Add-Member ScriptMethod WaitForExit {} -Force
     $hungResolver=[pscustomobject]@{Kind='PlaylistResolver';Title='Lendo';Source='example.invalid';Url='https://example.invalid/hung';Quality='MP3 320 kbps';QualityCode='320';Status='Analisando';Progress='20%';ProgressValue=20;Detail='';Process=$hungProcess;StdOutPath=$resolverOut;StdErrPath=$resolverErr;OutputFolder=$fakeDownload.OutputFolder;StartedAt=(Get-Date).AddSeconds(-10);TimeoutSeconds=1;FinishedAt=$null}
     [void]@(Complete-ODTPlaylistResolver -Resolver $hungResolver)
