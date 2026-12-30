@@ -104,6 +104,18 @@ def test_spotify_album_expands_before_download(monkeypatch):
     assert [t.duration for t in items]==[120,150]
 
 
+def test_spotify_uses_spotdl_resolved_source_before_broad_search(monkeypatch,tmp_path):
+    source = 'https://open.spotify.com/track/5Mbm3BiMZSdXmcIZJaJc4V'
+    t = Track(title='Eyvah Eyvah', artist='BIENSÜRE', duration=231, source='Spotify', source_url=source)
+    monkeypatch.setattr(e, '_run_helper', lambda args, *_: 'Processing query\nhttps://music.youtube.com/watch?v=resolved\n')
+    monkeypatch.setattr(e, 'fetch_audio', lambda *_: tmp_path / 'eyvah.mp3')
+    monkeypatch.setattr(e, 'search_source', lambda *_: pytest.fail('spotDL source should be attempted first'))
+    item = e.QueueItem(t)
+    files = e.download_item(item, tmp_path, threading.Event(), lambda _: None, lambda _: None)
+    assert files == [tmp_path / 'eyvah.mp3']
+    assert item.actual_source == 'Spotify → fonte correspondente'
+
+
 def test_reject_lookalike_host():
     with pytest.raises(ValueError): validate_url('https://youtube.com.attacker.test/watch?v=1')
 

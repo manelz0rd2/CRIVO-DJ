@@ -175,6 +175,8 @@ class DownloadPanel(QWidget):
         path = QFileDialog.getExistingDirectory(self, 'Onde salvar suas músicas?', self.folder.text())
         if path:
             self.folder.setText(path)
+            self.settings.setValue('download_folder', str(Path(path).expanduser().resolve()))
+            self.settings.sync()
 
     def reveal_folder(self):
         path = Path(self.folder.text()).expanduser()

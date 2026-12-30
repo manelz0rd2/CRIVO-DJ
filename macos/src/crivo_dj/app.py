@@ -5,7 +5,7 @@ import traceback
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, QSettings, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QApplication,
@@ -131,6 +131,7 @@ class MainWindow(QMainWindow):
         self.resize(1280, 860)
         self.setMinimumSize(1040, 720)
         self.pool = QThreadPool.globalInstance()
+        self.settings = QSettings('MANELZ0RD', 'CRIVO DJ')
         self.download_tracks: list[Track] = []
         self.organize_tracks: list[Track] = []
         self.track_registry = TrackRegistry()
@@ -193,7 +194,7 @@ class MainWindow(QMainWindow):
 
     def _build_download_page(self):
         from .download_panel import DownloadPanel
-        self.download_panel = DownloadPanel(self.pool)
+        self.download_panel = DownloadPanel(self.pool, self.settings)
         self.download_panel.downloaded.connect(lambda path: self.organize_source.setText(path))
         self.tabs.addTab(self.download_panel, "BAIXAR")
 
@@ -209,7 +210,9 @@ class MainWindow(QMainWindow):
         page = Page("ORGANIZAR TRACKS", "Organize os downloads atuais ou escolha uma pasta que já contenha sua pesquisa musical.")
         for label, attribute in (("ORIGEM", "organize_source"), ("DESTINO", "organize_destination")):
             row = QHBoxLayout()
-            edit = QLineEdit()
+            key = 'organizer_source' if attribute == 'organize_source' else 'organizer_destination'
+            edit = QLineEdit(self.settings.value(key, ''))
+            edit.textChanged.connect(lambda value, key=key: self.settings.setValue(key, value))
             setattr(self, attribute, edit)
             choose = self.button("ESCOLHER PASTA")
             choose.clicked.connect(lambda checked=False, target=edit: self._choose_directory(target))
@@ -361,6 +364,7 @@ class MainWindow(QMainWindow):
         selected = QFileDialog.getExistingDirectory(self, "Escolher pasta", target.text() or str(Path.home()))
         if selected:
             target.setText(selected)
+            self.settings.sync()
 
     def _choose_database(self):
         selected, _ = QFileDialog.getOpenFileName(self, "Escolher master.db", str(Path.home()), "Banco do Rekordbox (master.db)")

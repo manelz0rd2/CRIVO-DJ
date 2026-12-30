@@ -228,6 +228,28 @@ def search_source(track: Track, provider: str, cancel: threading.Event, report: 
     return retry(search, cancel, report, attempts=2)
 
 
+def resolve_spotify_source(track: Track, cancel: threading.Event, report: Callable) -> str:
+    """Ask spotDL for its best source before falling back to broad searches.
+
+    Spotify metadata can be perfectly readable while the generic YouTube query
+    misses an obscure release. spotDL already resolves the same track against
+    its supported providers, so use that result first and still validate the
+    downloaded duration before publishing anything.
+    """
+    report('Procurando uma fonte correspondente pelo Spotify…')
+    output = _run_helper([
+        'url', track.source_url,
+        '--audio', 'youtube-music', 'youtube', 'soundcloud', 'bandcamp',
+        '--headless', '--threads', '1', '--print-errors',
+        '--ffmpeg', _bundled_ffmpeg(),
+    ], cancel, timeout=180)
+    urls = [line.strip() for line in output.splitlines() if line.strip().startswith(('http://', 'https://'))]
+    urls = [url for url in urls if 'spotify.com/' not in url.lower()]
+    if not urls:
+        raise DownloadProblem('source', 'O Spotify encontrou os dados da track, mas nenhuma fonte de áudio correspondente.', output)
+    return urls[-1]
+
+
 def _target_path(track: Track, destination: Path, url: str) -> Path:
     name = re.sub(r'[/\\:\x00-\x1f]', '-', f'{track.artist} - {track.title}'.strip(' -'))[:160].strip(' .') or 'Faixa'
     # Source ID keeps different tracks with identical names separate.
@@ -345,6 +367,17 @@ def download_item(item: QueueItem, destination: Path, cancel: threading.Event, r
         raise DownloadProblem('source', 'Não foi possível baixar desta fonte. Ative a busca automática para tentar outras.', '\n'.join(errors))
     item.candidates = []
     search_failed = False
+    if track.source == 'Spotify' and 'open.spotify.com/' in track.source_url:
+        try:
+            source_url = resolve_spotify_source(track, cancel, report)
+            files = attempt(source_url, 'Spotify → fonte correspondente', True)
+            if files:
+                return files
+        except Exception as exc:
+            error = classify_error(exc)
+            if error.code == 'cancelled':
+                raise
+            errors.append(f'Spotify: {error.detail or error}')
     for provider in ('YouTube', 'SoundCloud'):
         check_cancel(cancel)
         try:
